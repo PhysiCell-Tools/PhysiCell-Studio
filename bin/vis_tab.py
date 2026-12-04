@@ -180,7 +180,7 @@ class Vis(VisBase, QWidget):
         self.show_nucleus = False
         self.alpha = 0.7
 
-        self.show_fibres = True
+        self.show_fibres = self.fibres_checked_flag
 
         basic_length = 12.0
         self.figsize_width_substrate = 15.0  # allow extra for colormap(s)

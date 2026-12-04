@@ -315,6 +315,7 @@ class VisBase():
 
 
         self.vis_filter_init_flag = True
+        self.fibres_checked_flag = False
 
         self.studio_flag = studio_flag 
         self.rules_flag = rules_flag 
@@ -3188,12 +3189,12 @@ class VisBase():
         #     collection.set_array(c)
         #     collection.set_clim(vmin, vmax)
 
-        ax = plt.gca()
-        ax.add_collection(collection)
-        ax.autoscale_view()
+        # Draw on the main plot axes explicitly; plt.gca() may be a colorbar axes
+        # (e.g., after plot_substrate), which put the fibres under/behind the substrate.
+        collection.set_zorder(2)   # above substrate pcolormesh (zorder=1)
+        self.ax0.add_collection(collection)
+        self.ax0.autoscale_view()
         plt.draw_if_interactive()
-        if c is not None:
-            plt.sci(collection)
         return collection
 
     
