@@ -42,6 +42,96 @@ class MyQLineEdit(QLineEdit):
     prev = None
 
 #----------------------------------------------------------------------
+# PhysiCell <-> SBML mappings for <intracellular type="roadrunner">
+#
+# Studio-internal representation (param_d[cdef]["intracellular"]["sbml_maps"]) is a list of dicts:
+#     {"type": "io" | "input" | "output" | "", "physicell_name": str, "sbml_species": str}
+# An empty "type" means the direction is unknown (e.g., converted from the legacy syntax) and
+# must be chosen by the user before PhysiCell will accept the config.
+#
+# Current syntax (PhysiCell >= MathCancer/PhysiCell#362):
+#     <map type="io" physicell_name="intracellular oxygen" sbml_species="Oxygen"/>
+# Legacy syntax (read only; converted on parse, never written):
+#     <map PC_substrate="oxygen" sbml_species="Oxygen"/>        -> physicell_name="intracellular oxygen"
+#     <map PC_custom_data="energy" sbml_species="Energy"/>      -> physicell_name="custom:energy"
+#     <map PC_phenotype="da" sbml_species="apoptosis_rate"/>    -> physicell_name="da" (tokens are still accepted)
+# The legacy syntax did not automatically pass values between PhysiCell and SBML (that was left to custom
+# code), so no direction is assumed for converted maps.
+
+SBML_MAP_TYPES = ["io", "input", "output"]
+SBML_PHENOTYPE_TOKENS = ["mms", "mpt", "mmb", "da", "dn", "vtsc", "vtsn", "vff"]  # plus sur_*, ssr_*, ssd_*, ser_*, ctr_*_*
+
+def sbml_map_from_xml_attrib(attrib):
+    """Convert the attributes of a <map> element (current or legacy syntax) to the Studio-internal dict.
+
+    Returns (sbml_map, is_legacy)."""
+    map_type = attrib.get("type", "").strip().lower()
+    if map_type not in SBML_MAP_TYPES:
+        if map_type != "":
+            print(f"sbml_intra.py: WARNING: unrecognized SBML map type '{attrib.get('type')}'; expected one of {SBML_MAP_TYPES}. Leaving it unset.")
+        map_type = ""
+    sbml_species = attrib.get("sbml_species", "")
+
+    if "physicell_name" in attrib:
+        return {"type": map_type, "physicell_name": attrib["physicell_name"], "sbml_species": sbml_species}, False
+
+    if "PC_substrate" in attrib:
+        physicell_name = "intracellular " + attrib["PC_substrate"]
+    elif "PC_custom_data" in attrib:
+        physicell_name = "custom:" + attrib["PC_custom_data"]
+    elif "PC_phenotype" in attrib:
+        physicell_name = attrib["PC_phenotype"]
+    else:
+        physicell_name = ""
+    return {"type": map_type, "physicell_name": physicell_name, "sbml_species": sbml_species}, True
+
+def sbml_map_to_xml_attrib(sbml_map):
+    """Attributes (in write order) for a <map> element in the current syntax. An unset type is omitted."""
+    attrib = {}
+    if sbml_map.get("type", "") != "":
+        attrib["type"] = sbml_map["type"]
+    attrib["physicell_name"] = sbml_map.get("physicell_name", "")
+    attrib["sbml_species"] = sbml_map.get("sbml_species", "")
+    return attrib
+
+def parse_sbml_maps(intracellular_elm):
+    """Parse all <map> children of an <intracellular type="roadrunner"> element.
+
+    Returns (sbml_maps, num_legacy)."""
+    sbml_maps = []
+    num_legacy = 0
+    for map_elm in intracellular_elm.findall("map"):
+        sbml_map, is_legacy = sbml_map_from_xml_attrib(map_elm.attrib)
+        sbml_maps.append(sbml_map)
+        num_legacy += is_legacy
+    return sbml_maps, num_legacy
+
+def sbml_map_problems(sbml_maps):
+    """Return a list of human-readable problems PhysiCell would reject (empty if the maps are valid)."""
+    problems = []
+    for idx, sbml_map in enumerate(sbml_maps):
+        label = f"map {idx+1} ({sbml_map.get('physicell_name','')} <-> {sbml_map.get('sbml_species','')})"
+        if sbml_map.get("type", "") not in SBML_MAP_TYPES:
+            problems.append(f"{label} has no type; choose io, input, or output")
+        if sbml_map.get("physicell_name", "") == "":
+            problems.append(f"{label} has no PhysiCell name")
+        if sbml_map.get("sbml_species", "") == "":
+            problems.append(f"{label} has no SBML species")
+
+    # PhysiCell requires: unique sbml_species among input maps, unique physicell_name among output maps
+    for direction, key in [("input", "sbml_species"), ("output", "physicell_name")]:
+        seen = set()
+        for sbml_map in sbml_maps:
+            if sbml_map.get("type", "") in [direction, "io"]:
+                value = sbml_map.get(key, "")
+                if value == "":
+                    continue
+                if value in seen:
+                    problems.append(f"{key} '{value}' is set by more than one {direction} map")
+                seen.add(value)
+    return problems
+
+#----------------------------------------------------------------------
 class SBML_ODEs(QWidget):
     def __init__(self, nanohub_flag, microenv_tab, celldef_tab):
         super().__init__()
@@ -68,21 +158,17 @@ class SBML_ODEs(QWidget):
 
         self.update_maps_for_custom_data = True
 
-        self.max_map_table_cols = 3
-
         # table columns' indices
         icol = 0
-        self.maps_substrate_idx = icol
+        self.maps_type_idx = icol
         icol += 1
-        self.maps_phenotype_idx = icol
-        icol += 1
-        self.maps_custom_data_idx = icol
+        self.maps_physicell_name_idx = icol
         icol += 1
         self.maps_species_idx = icol
         icol += 1
 
         self.num_cols = icol
-        # print("self.num_cols = ",self.num_cols)
+        self.filling_gui = False  # True while populating widgets from param_d; suppresses write-back
 
         self.num_maps = 0
 
@@ -127,55 +213,17 @@ class SBML_ODEs(QWidget):
         # myhints.resize(pixmap.width(), pixmap.height())
         # self.sbml_tab_layout.addWidget(myhints)
 
-        s = f"The syntax in the table below applies to PhysiCell >= 1.13.0.\n \
-For each row, you are allowed only one entry in columns 1-3. The other two columns' entries\n \
-must be empty. The 1st, 3rd, and 4th columns are straightforward:\n \
-  col 1) the 'substrate' will be one in your Microenvironment\n \
-  col 3) the 'custom_data' will be one in your Custom Data table\n \
-  col 4) the 'SBML species' will be one in your SBML file.\n \n \
-The entry in column 2), 'phenotype', needs more explanation:\n\n"
-
-        # insanity
-        # h_col1 = ['Phase transition rate','Death rate']
-        # h_col2 = ['c','d']
-        # h_col3 = ['ctr_*_*','da,dn']
-        # h_col4 = ['ctr_0_1','da,dn']
-        # s += f"{'PhysiCell Phenotype Param | ' : <30}{'1st char | ' : <12}{'token | ' : ^8}{'example' : >9}" + '\n'
-        # for i in range(0, 2): 
-        #     s += f"{h_col1[i] : <30}{h_col2[i] : <12}{h_col3[i] : ^8}{h_col4[i] : >9}" + "\n"
-
-        s += f"PhysiCell Phenotype Param | 1st char| token   | example\n \
---------------------------------------------------------\n \
-    Phase Transition Rate          c          ctr_*_*    ctr_0_1\n \
-    Death Rate                            d           da,dn      da,dn\n \
-    Persistence Time                 m          mpt         mpt\n \
-    Migration Speed                  m          mms        mms\n \
-    Migration Bias                     m           mmb        mmb\n \
-    Uptake Rate                         s           sur_*         sur_oxygen\n \
-    Secretion Rate                     s           ssr_*         ssr_glucose\n \
-    Saturation density               s           ssd_*         ssd_oxygen\n \
-    Export rate                           s           ser_*         ser_lactate\n \
-    Target solid cytoplasmic     v          vtsc           vtsc\n \
-    Target solid nuclear             v          vtsn           vtsn\n \
-    Target fluid fraction             v          vff             vff\n \
+        s = "Each row maps a PhysiCell value to an SBML species (requires PhysiCell with MathCancer/PhysiCell#362).\n \
+  type) input: PhysiCell -> SBML before each intracellular update;\n \
+            output: SBML -> PhysiCell after each update; io: both.\n \
+  PhysiCell name) any signal or behavior, e.g., 'intracellular oxygen', 'apoptosis',\n \
+            'custom:energy'; legacy tokens (vtsc, vtsn, vff, mms, da, ssr_lactate, ...) are also accepted.\n \
+            Only 'intracellular <substrate>', 'volume', 'damage', behaviors, custom data, and tokens can be outputs.\n \
+  SBML species) a species in your SBML file.\n \
+Rules: SBML species must be unique among input/io maps; PhysiCell names must be unique among output/io maps.\n \
+Maps read from the legacy syntax (PC_substrate, PC_phenotype, PC_custom_data) have no type: choose one before running.\n \
 (SCROLL DOWN to see the table of mappings)"
 
-# PhysiCell Phenotype Param | 1st char | token   | example\n \
-# --------------------------------------------------------\n \
-# Phase Transition Rate          c       ctr_*_*   ctr_0_1\n \
-# Death Rate                     d       da,dn     da,dn\n \
-# Persistence Time               m       mpt       mpt\n \
-# Migration Speed                m       mms       mms\n \
-# Migration Bias                 m       mmb       mmb\n \
-# Uptake Rate                    s       sur_*     sur_oxygen\n \
-# Secretion Rate                 s       ssr_*     ssr_glucose\n \
-# Saturation density             s       ssd_*     ssd_oxygen\n \
-# Export rate                    s       ser_*     ser_lactate\n \
-# Target solid cytoplasmic       v       vtsc      vtsc\n \
-# Target solid nuclear           v       vtsn      vtsn\n \
-# Target fluid fraction          v       vff       vff\n"
-
-        # explain_syntax = QLabel("The syntax in the table below applies to PhysiCell 1.14.0. ")
         explain_syntax = QLabel(s)
         self.sbml_tab_layout.addWidget(explain_syntax)
 
@@ -211,6 +259,7 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
         self.dt_w = QLineEdit_custom()
         self.dt_w.setFixedWidth(70)
         self.dt_w.setValidator(QtGui.QDoubleValidator(bottom=1.e-6))
+        self.dt_w.textChanged.connect(self.intracellular_dt_changed)
         hbox.addWidget(self.dt_w)
         hbox.addStretch(1)  # not sure about this, but keeps buttons shoved to left
         ly.addLayout(hbox)
@@ -272,9 +321,28 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
 
 
     #--------------------------------------------------------
+    def current_intracellular(self):
+        # the roadrunner intracellular dict of the cell type shown in the GUI, or None
+        if self.filling_gui or self.celldef_tab is None:
+            return None
+        cdef = self.celldef_tab.current_cell_def
+        if cdef is None or cdef not in self.celldef_tab.param_d:
+            return None
+        intracellular = self.celldef_tab.param_d[cdef].get("intracellular")
+        if not intracellular or intracellular.get("type") != "roadrunner":
+            return None
+        return intracellular
+
     def sbml_filename_changed(self, text):
-        print("sbml_filename_changed: text= ",text)
         self.sbml_filename = text
+        intracellular = self.current_intracellular()
+        if intracellular is not None:
+            intracellular["sbml_filename"] = text
+
+    def intracellular_dt_changed(self, text):
+        intracellular = self.current_intracellular()
+        if intracellular is not None:
+            intracellular["intracellular_dt"] = text
         # print(self.celldef_tab.param_d[self.celldef_tab.current_cell_def]["intracellular"])
         # self.celldef_tab.param_d[self.celldef_tab.current_cell_def]["intracellular"]["sbml_filename"] = text
         # print(self.celldef_tab.param_d[self.celldef_tab.current_cell_def]["intracellular"])
@@ -285,77 +353,48 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
 
     #--------------------------------------------------------
     def create_mapping_table(self):
-        maps_table_w = QWidget()
-        maps_table_scroll = QScrollArea()
         vlayout = QVBoxLayout()
         self.maps_table = QTableWidget()
-        # self.maps_table.cellClicked.connect(self.maps_cell_was_clicked)
 
-        self.maps_table.setColumnCount(4)
-        self.maps_table.setRowCount(self.max_map_table_rows)
+        self.maps_table.setColumnCount(self.num_cols)
+        self.maps_table.setRowCount(0)
         self.maps_table.setMinimumHeight(400)
-        # self.maps_table.setColumnHidden(8, True) # hidden column base value
+        self.maps_table.setHorizontalHeaderLabels(['type','PhysiCell name','SBML species'])
+        header = self.maps_table.horizontalHeader()
+        header.setSectionResizeMode(self.maps_physicell_name_idx, QHeaderView.Stretch)
+        header.setSectionResizeMode(self.maps_species_idx, QHeaderView.Stretch)
 
-        header = self.maps_table.horizontalHeader()       
-        # header.setSectionResizeMode(0, QHeaderView.Stretch)
-        # header.setSectionResizeMode(8, QHeaderView.ResizeToContents)  # arg, don't work as expected
-        # header.setSectionResizeMode(9, QHeaderView.ResizeToContents)
-
-        # self.maps_table.setHorizontalHeaderLabels(['CellType','Response','Min','Base','Max', 'Signal','Direction','Half-max','Hill power','Apply to dead'])
-        self.maps_table.setHorizontalHeaderLabels(['substrate','phenotype','custom_data','SBML species'])
-
-        # Don't like the behavior these offer, e.g., locks down width of 0th column :/
-        # header = self.maps_table.horizontalHeader()       
-        # header.setSectionResizeMode(0, QHeaderView.Stretch)
-        # header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-            
-        for irow in range(self.max_map_table_rows):
-            # print("------------ rules table row # ",irow)
-
-            # ------- substrate
-            w_me = MyQLineEdit()
-            w_me.setFrame(False)
-            rx_valid_varname = QtCore.QRegExp("^[a-zA-Z][a-zA-Z0-9_]+$")
-            name_validator = QtGui.QRegExpValidator(rx_valid_varname )
-            w_me.setValidator(name_validator)
-
-            self.maps_table.setCellWidget(irow, self.maps_substrate_idx, w_me)
-
-            w_me.vname = w_me  
-            w_me.wrow = irow
-            w_me.wcol = self.maps_substrate_idx
-
-            # ------- phenotype
-            w_me = MyQLineEdit()
-            w_me.setFrame(False)
-            w_me.vname = w_me  
-            w_me.wrow = irow
-            w_me.wcol = self.maps_phenotype_idx
-            self.maps_table.setCellWidget(irow, self.maps_phenotype_idx, w_me)
-            # w_var_units.textChanged[str].connect(self.custom_data_units_changed)  # being explicit about passing a string 
-
-            # ------- custom_data
-            w_me = MyQLineEdit()
-            w_me.setFrame(False)
-            w_me.vname = w_me  
-            w_me.wrow = irow
-            w_me.wcol = self.maps_custom_data_idx
-            self.maps_table.setCellWidget(irow, self.maps_custom_data_idx, w_me)
-            # w_var_units.textChanged[str].connect(self.custom_data_units_changed)  # being explicit about passing a string 
-
-            # ------- species
-            w_me = MyQLineEdit()
-            w_me.setFrame(False)
-            w_me.vname = w_me  
-            w_me.wrow = irow
-            w_me.wcol = self.maps_species_idx
-            self.maps_table.setCellWidget(irow, self.maps_species_idx, w_me)
-            # w_var_units.textChanged[str].connect(self.custom_data_units_changed)  # being explicit about passing a string 
-
-        # self.maps_table.addStretch(1)  # not sure about this, but keeps buttons shoved to left
+        self.ensure_map_table_rows(self.max_map_table_rows)
 
         vlayout.addWidget(self.maps_table)
         return vlayout
+
+    #--------------------------------------------------------
+    def ensure_map_table_rows(self, nrows):
+        # append empty rows (with their widgets) until the table has at least nrows
+        for irow in range(self.maps_table.rowCount(), nrows):
+            self.maps_table.insertRow(irow)
+
+            w_type = QComboBox()
+            w_type.addItems([""] + SBML_MAP_TYPES)
+            w_type.currentIndexChanged.connect(self.map_table_changed)
+            self.maps_table.setCellWidget(irow, self.maps_type_idx, w_type)
+
+            for icol in [self.maps_physicell_name_idx, self.maps_species_idx]:
+                w_me = MyQLineEdit()
+                w_me.setFrame(False)
+                w_me.vname = w_me
+                w_me.wrow = irow
+                w_me.wcol = icol
+                w_me.textChanged.connect(self.map_table_changed)
+                self.maps_table.setCellWidget(irow, icol, w_me)
+
+    #--------------------------------------------------------
+    def map_table_changed(self, *args):
+        # keep param_d in sync with the table for the cell type shown in the GUI
+        intracellular = self.current_intracellular()
+        if intracellular is not None:
+            intracellular["sbml_maps"] = self.read_map_table()
 
         #--------------------------------------------------------
     def sizeHint(self):
@@ -379,94 +418,50 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
 
     #-----------------------------------------------------------
     def clear_map(self):
-        # print("\n---------------- clear_map():")
-        for irow in range(self.num_maps):
-            for idx in range(self.num_cols):
-                self.maps_table.cellWidget(irow, idx).setText('')
-
+        for irow in range(self.maps_table.rowCount()):
+            self.maps_table.cellWidget(irow, self.maps_type_idx).setCurrentIndex(0)
+            self.maps_table.cellWidget(irow, self.maps_physicell_name_idx).setText('')
+            self.maps_table.cellWidget(irow, self.maps_species_idx).setText('')
         self.num_maps = 0
 
     #-----------------------------------------------------------
-    # fill the PhysiCell-SBML mappings from the XML
-    def fill_map(self):
-        print("\n----------------sbml_intra.py:  fill_map():")
-        self.clear_map()
-        irow = 0
-        icol = 0
-        # cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"] = 
-        # [['PC_substrate', 'oxygen', 'Oxygen'], ['PC_substrate', 'lactate', 'Lactate'], ['PC_substrate', 'glucose', 'Glucose'], ['PC_phenotype', 'da', 'apoptosis_rate'], ['PC_phenotype', 'mms', 'migration_speed'], ['PC_phenotype', 'ssr_lactate', 'Lac_Secretion_Rate'], ['PC_phenotype', 'ctr_0_0', 'Transition_Rate']]
-
-        cdef = self.celldef_tab.current_cell_def
-        if "sbml_maps" not in self.celldef_tab.param_d[cdef]["intracellular"].keys():
-            print("---- sbml_intra.py: fill_map(): missing 'sbml_maps'. Creating empty dict.")
-            msg = f'Error: "sbml_maps" not in dictionary'
-            # show_studio_warning_window(msg)
-            self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"] = {}
-            return 
-
-        for sbml_map in self.celldef_tab.param_d[self.celldef_tab.current_cell_def]["intracellular"]["sbml_maps"]:
-            print("sbml_map=",sbml_map)
-            if sbml_map[0] == "PC_substrate":
-                self.maps_table.cellWidget(irow, 0).setText(sbml_map[1])
-            elif sbml_map[0] == "PC_phenotype":
-                self.maps_table.cellWidget(irow, 1).setText(sbml_map[1])
-            elif sbml_map[0] == "PC_custom_data":
-                self.maps_table.cellWidget(irow, 2).setText(sbml_map[1])
-
-            self.maps_table.cellWidget(irow, 3).setText(sbml_map[2])
-            irow += 1
-
-        self.num_maps = irow
-        print("fill_map():  num_maps=",self.num_maps)
-        print("     --> ",self.celldef_tab.param_d[self.celldef_tab.current_cell_def]["intracellular"]["sbml_maps"])
-
-        return
-
-    #-----------------------------------------------------------
-    # Read the existing mappings in the table, called by validate_params() before fill_xml()
-    def read_map(self, cdef=None):
-        
-        if cdef is not None:
+    # fill the PhysiCell-SBML mappings table from param_d[cdef]["intracellular"]["sbml_maps"]
+    def fill_map(self, cdef=None):
+        if cdef is None:
             cdef = self.celldef_tab.current_cell_def
-            
-        print(f"\n\n----------------sbml_intra.py:  read_map({cdef}):")
+        intracellular = self.celldef_tab.param_d[cdef]["intracellular"]
+        if "sbml_maps" not in intracellular.keys():
+            intracellular["sbml_maps"] = []
+        sbml_maps = intracellular["sbml_maps"]
 
-        if "sbml_maps" in self.celldef_tab.param_d[cdef]["intracellular"].keys():
-            self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"].clear()
-        else:
-             self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"] = []
+        filling_gui = self.filling_gui
+        self.filling_gui = True
+        try:
+            self.clear_map()
+            self.ensure_map_table_rows(len(sbml_maps) + 10)
+            for irow, sbml_map in enumerate(sbml_maps):
+                map_type = sbml_map.get("type", "")
+                type_idx = SBML_MAP_TYPES.index(map_type) + 1 if map_type in SBML_MAP_TYPES else 0
+                self.maps_table.cellWidget(irow, self.maps_type_idx).setCurrentIndex(type_idx)
+                self.maps_table.cellWidget(irow, self.maps_physicell_name_idx).setText(sbml_map.get("physicell_name", ""))
+                self.maps_table.cellWidget(irow, self.maps_species_idx).setText(sbml_map.get("sbml_species", ""))
+            self.num_maps = len(sbml_maps)
+        finally:
+            self.filling_gui = filling_gui
 
-        # cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"] = 
-        # [['PC_substrate', 'oxygen', 'Oxygen'], ['PC_substrate', 'lactate', 'Lactate'], ['PC_substrate', 'glucose', 'Glucose'], ['PC_phenotype', 'da', 'apoptosis_rate'], ['PC_phenotype', 'mms', 'migration_speed'], ['PC_phenotype', 'ssr_lactate', 'Lac_Secretion_Rate'], ['PC_phenotype', 'ctr_0_0', 'Transition_Rate']]
+    #-----------------------------------------------------------
+    # Read the mappings currently in the table (rows with neither a PhysiCell name nor an SBML species are skipped)
+    def read_map_table(self):
+        sbml_maps = []
+        for irow in range(self.maps_table.rowCount()):
+            map_type = self.maps_table.cellWidget(irow, self.maps_type_idx).currentText()
+            physicell_name = self.maps_table.cellWidget(irow, self.maps_physicell_name_idx).text().strip()
+            species = self.maps_table.cellWidget(irow, self.maps_species_idx).text().strip()
+            if physicell_name or species:
+                sbml_maps.append({"type": map_type, "physicell_name": physicell_name, "sbml_species": species})
+        self.num_maps = len(sbml_maps)
+        return sbml_maps
 
-        self.num_maps = 0
-        for irow in range(self.max_map_table_rows):
-            # self.maps_substrate_idx = 0
-            # self.maps_phenotype_idx = 1
-            # self.maps_custom_data_idx = 2
-            # self.maps_species_idx = 3
-            substrate = self.maps_table.cellWidget(irow, 0).text()
-            pheno = self.maps_table.cellWidget(irow, 1).text()
-            custom_var = self.maps_table.cellWidget(irow, 2).text()
-            species = self.maps_table.cellWidget(irow, 3).text()
-
-            if len(species) > 0:
-                if len(substrate) > 0:
-                    self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"].append(["PC_substrate",substrate, species])
-                    self.num_maps += 1
-                elif len(pheno) > 0:
-                    self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"].append(["PC_phenotype",pheno, species])
-                    self.num_maps += 1
-                elif len(custom_var) > 0:
-                    self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"].append(["PC_custom_data",custom_var, species])
-                    self.num_maps += 1
-                else:
-                    pass
-
-        print("---------- read_map():  num_maps=",self.num_maps)
-        print("           sbml_maps= ", self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"])
-
-        return
     #-----------------------------------------------------------
     def valid_signal(self, signal):
         if signal in self.signal_l:
@@ -644,148 +639,84 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
 
     #-----------------------------------------------------------
     def fill_gui(self, cdname):
-        print(f'\n\n------------sbml_intra.py: fill_gui():')
-
-        if "sbml_filename" in self.celldef_tab.param_d[cdname]["intracellular"].keys(): 
-            self.sbml_file.setText(self.celldef_tab.param_d[cdname]["intracellular"]["sbml_filename"])
-
-        if "intracellular_dt" in self.celldef_tab.param_d[cdname]["intracellular"].keys(): 
-            self.dt_w.setText(self.celldef_tab.param_d[cdname]["intracellular"]["intracellular_dt"])
-
-        self.fill_map()
-
-        # self.clear_comboboxes()
-
-        print("sbml_intra_tab.py: fill_gui(): self.celldef_tab.param_d.keys()= ",self.celldef_tab.param_d.keys())
-        # for key in self.celldef_tab.param_d.keys():
-        #     print(f'cell type ---> {key}')
-        #     self.celltype_combobox.addItem(key)
-        #     # self.signal_combobox.addItem(key)
-        #     # break
-        # # print("\n\n------------\nmaps_tab.py: fill_gui(): self.celldef_tab.param_d = ",self.cell_def_tab.param_d)
-        return
+        intracellular = self.celldef_tab.param_d[cdname]["intracellular"]
+        self.filling_gui = True
+        try:
+            self.sbml_file.setText(intracellular.get("sbml_filename") or "")
+            self.dt_w.setText(intracellular.get("intracellular_dt") or "")
+            self.fill_map(cdname)
+        finally:
+            self.filling_gui = False
 
     #-----------------------------------------------------------
+    # Check param_d[cdef]["intracellular"] before writing it. Returns False only if the element cannot be written at all;
+    # problems with individual maps are reported but the maps are still written so nothing the user entered is lost.
     def validate_params(self,cdef):
-        print("\n--- validate_params(): keys()= ", self.celldef_tab.param_d[cdef]["intracellular"].keys())
-        print(f'   {cdef} --> {self.celldef_tab.param_d[cdef]["intracellular"]}')
-        if "type" not in self.celldef_tab.param_d[cdef]["intracellular"].keys():
-            print("---- sbml_intra.py: validate_params(): missing 'type'")
-            msg = f'Error: Missing "type" in intracellular subtab for ODEs. Please provide before saving the XML.'
+        intracellular = self.celldef_tab.param_d[cdef]["intracellular"]
+        if "type" not in intracellular.keys():
+            msg = f'Error: Missing "type" in intracellular subtab for ODEs in {cdef}. Please provide before saving the XML.'
             show_studio_warning_window(msg)
             return False
 
-        if len(self.sbml_filename) == 0:
-            print("---- sbml_intra.py: validate_params(): missing 'sbml_filename'")
-            msg = f'Error: Missing "SBML file" in intracellular subtab for ODEs. Please provide before saving the XML.'
+        if not intracellular.get("sbml_filename"):
+            msg = f'Error: Missing "SBML file" in intracellular subtab for ODEs in {cdef}. Please provide before saving the XML.'
             show_studio_warning_window(msg)
             return False
-        self.celldef_tab.param_d[cdef]["intracellular"]["sbml_filename"] = self.sbml_filename
 
-        # if len(self.intracellular_dt) == 0:
-        print("self.dt_w.text() = ",self.dt_w.text())
-        try:
-            if float(self.dt_w.text()) <= 0.0: 
-                print("---- sbml_intra.py: validate_params(): missing 'intracellular_dt'")
-                msg = f'Error: Invalid "intracellular_dt" in intracellular subtab for ODEs. Please provide before saving the XML.'
+        # intracellular_dt is optional (PhysiCell falls back to the global <dt_intracellular>), but must be positive if given
+        dt = intracellular.get("intracellular_dt") or ""
+        if dt != "":
+            try:
+                if float(dt) <= 0.0:
+                    raise ValueError
+            except ValueError:
+                msg = f'Error: Invalid "intracellular_dt" ({dt}) in intracellular subtab for ODEs in {cdef}. It must be positive (or empty to use the global intracellular dt).'
                 show_studio_warning_window(msg)
                 return False
-        except:
-            msg = f'Error: Invalid "intracellular_dt" in intracellular subtab for ODEs. Please provide before saving the XML.'
+
+        if "sbml_maps" not in intracellular.keys():
+            intracellular["sbml_maps"] = []
+
+        problems = sbml_map_problems(intracellular["sbml_maps"])
+        if problems:
+            msg = f'Warning: the SBML mappings for {cdef} will be saved, but PhysiCell will reject them until these are fixed:\n  - ' + "\n  - ".join(problems)
+            print(msg)
             show_studio_warning_window(msg)
-            return False
-        # self.celldef_tab.param_d[cdef]["intracellular"]["intracellular_dt"] = self.intracellular_dt
-
-        # self.celldef_tab.param_d[cdef]["intracellular"]["intracellular_dt"] = float(self.dt_w.text())
-        self.celldef_tab.param_d[cdef]["intracellular"]["intracellular_dt"] = self.dt_w.text()
-
-        self.read_map(cdef)    # read the current mappings in the table; refilling the "sbml_maps" dict
-
-        if "sbml_maps" not in self.celldef_tab.param_d[cdef]["intracellular"].keys():
-            print("---- sbml_intra.py: validate_params(): missing 'sbml_maps'")
-            msg = f'Error: Invalid "sbml_maps" in intracellular subtab for ODEs. Please provide before saving the XML.'
-            show_studio_warning_window(msg)
-            return False
 
         return True
 
-        # if "sbml_filename" not in self.celldef_tab.param_d[cdef]["intracellular"].keys():
-        #     print("---- sbml_intra.py: validate_params(): missing 'sbml_filename'")
-        #     msg = f'Error: Missing "SBML file" in intracellular subtab for ODEs. Please provide before saving the XML.'
-        #     show_studio_warning_window(msg)
-        #     return False
-        # if "intracellular_dt" not in self.celldef_tab.param_d[cdef]["intracellular"].keys():
-        #     print("---- sbml_intra.py: validate_params(): missing 'intracellular_dt'")
-        #     msg = f'Error: Missing "intracellular_dt" in intracellular subtab for ODEs. Please provide before saving the XML.'
-        #     show_studio_warning_window(msg)
-        #     return False
-        # if "sbml_maps" not in self.celldef_tab.param_d[cdef]["intracellular"].keys():
-        #     print("---- sbml_intra.py: validate_params(): missing 'sbml_maps'")
-        #     msg = f'Error: Missing "sbml_maps" in intracellular subtab for ODEs. Please provide before saving the XML.'
-        #     show_studio_warning_window(msg)
-        #     return False        
-
     #-----------------------------------------------------------
-    # Read values from the GUI widgets and generate/write a new XML
+    # Generate the <intracellular type="roadrunner"> XML from param_d[cdef]["intracellular"]
     def fill_xml(self,pheno,cdef):
-        print("\n\n\n--------------sbml_intra.py:  fill_xml() -----------------------")
-            # <intracellular type="roadrunner">
-            #     <sbml_filename>./config/demo.xml</sbml_filename>
-            #     <intracellular_dt>0.01</intracellular_dt>
-            #     <map PC_substrate="oxygen" sbml_species="Oxygen"/>
-            #     <map PC_substrate="NADH" sbml_species="NADH"/>
-            #     <map PC_phenotype="da" sbml_species="apoptosis_rate"/>
-            #     <map PC_phenotype="mms" sbml_species="migration_speed"/>
-            #     <map PC_phenotype="ssr_lactate" sbml_species="Lac_Secretion_Rate"/>
-            #     <map PC_phenotype="ctr_0_0" sbml_species="Transition_Rate"/>
-        # self.save_maps_cb()  
+        # <intracellular type="roadrunner">
+        #     <sbml_filename>./config/demo.xml</sbml_filename>
+        #     <intracellular_dt>0.01</intracellular_dt>
+        #     <map type="io" physicell_name="intracellular oxygen" sbml_species="Oxygen"/>
+        #     <map type="output" physicell_name="apoptosis" sbml_species="apoptosis_rate"/>
 
         if not self.validate_params(cdef):
-            print("\n--------------sbml_intra.py:  fill_xml() - not valid; returning without writing XML")
+            print(f"sbml_intra.py: fill_xml(): intracellular params for {cdef} not valid; not writing them to the XML")
             return
 
-        # if self.celldef_tab.debug_print_fill_xml:
-        #     logging.debug(f'------------------- sbml_intra: fill_xml():  cdef= {cdef}')
-        #     print(f'------------------- sbml_intra: fill_xml():  cdef= {cdef}')
+        intracellular = self.celldef_tab.param_d[cdef]["intracellular"]
 
-        print("--------- sbml_intra: fill_xml(): ['intracellular']=",self.celldef_tab.param_d[cdef]["intracellular"] )
-        # ---------- sbml_intra: fill_xml(): ['intracellular']= {'type': 'roadrunner', 'sbml_filename': './config/Toy_Metabolic_Model.xml', 'intracellular_dt': '0.01', 'sbml_maps': [['PC_substrate', 'oxygen', 'Oxygen'], ['PC_substrate', 'lactate', 'Lactate'], ['PC_substrate', 'glucose', 'Glucose'], ['PC_phenotype', 'da', 'apoptosis_rate'], ['PC_phenotype', 'mms', 'migration_speed'], ['PC_phenotype', 'ssr_lactate', 'Lac_Secretion_Rate'], ['PC_phenotype', 'ctr_0_0', 'Transition_Rate']]}
-
-
-        # interactions = ET.SubElement(pheno, "intracellular",{"type":"roadrunner"})
-        intracell = ET.SubElement(pheno, "intracellular",{"type":self.celldef_tab.param_d[cdef]["intracellular"]["type"]})
-        intracell.text = indent12  # affects indent of child
+        intracell = ET.SubElement(pheno, "intracellular",{"type":intracellular["type"]})
+        intracell.text = indent14  # affects indent of child
         intracell.tail = "\n" + indent12
 
         elm = ET.SubElement(intracell, "sbml_filename")
-        # self.sbml_filename_changed()
-        elm.text = self.celldef_tab.param_d[cdef]["intracellular"]["sbml_filename"]
-        elm.tail = "\n" + indent12
+        elm.text = intracellular["sbml_filename"]
+        elm.tail = indent14
 
-        elm = ET.SubElement(intracell, "intracellular_dt")
-        # elm.text = self.celldef_tab.param_d[cdef]["intracellular"]["intracellular_dt"]
-        # elm.text = str(self.celldef_tab.param_d[cdef]["intracellular"]["intracellular_dt"])
-        elm.text = self.celldef_tab.param_d[cdef]["intracellular"]["intracellular_dt"]
-        elm.tail = "\n" + indent12
+        if intracellular.get("intracellular_dt"):
+            elm = ET.SubElement(intracell, "intracellular_dt")
+            elm.text = intracellular["intracellular_dt"]
+            elm.tail = indent14
 
-        maps = self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"]
-        for mymap in maps:
-            print("        mymap= ",mymap)
-        #     <map PC_substrate="oxygen" sbml_species="Oxygen"/>
-            elm = ET.SubElement(intracell, "map",{mymap[0]:mymap[1], "sbml_species":mymap[2]})
+        for sbml_map in intracellular["sbml_maps"]:
+            elm = ET.SubElement(intracell, "map", sbml_map_to_xml_attrib(sbml_map))
             elm.text = ""
-            elm.tail = "\n" + indent12
+            elm.tail = indent14
 
-        # elm = ET.SubElement(custom_data, key_name, 
-        #             { "conserved":conserved,
-        #               "units":units,
-        #               "description":desc } )
-
-            # elm.text = self.param_d[cdef]['custom_data'][key_name]  # value for this var for this cell def
-            # elm.text = self.param_d[cdef]['custom_data'][key_name][0]  # value for this var for this cell def
-            # elm.tail = self.indent10
-        # subelm.text = self.param_d[cdef]["apoptotic_phagocytosis_rate"]
-        # subelm.tail = indent12
-
+        elm.tail = indent12  # last child closes the <intracellular> element
         return
-    

@@ -2806,11 +2806,11 @@ class CellDef(StudioTab):
             print(f'cell_def_tab.py: intracellular is SBML ODEs; ')
             # if "intracellular" not in self.param_d[self.current_cell_def].keys():
                 # self.param_d[self.current_cell_def]["intracellular"] = {}
-            self.param_d[self.current_cell_def]["intracellular"] = {}
-            print(f'self.param_d[self.current_cell_def]["intracellular"] ={self.param_d[self.current_cell_def]["intracellular"]}')
-
-            if "type" not in self.param_d[self.current_cell_def]["intracellular"].keys():
-                self.param_d[self.current_cell_def]["intracellular"]["type"] = "roadrunner"
+            # keep existing roadrunner params (e.g., when the GUI is being filled for this cell type); otherwise start fresh
+            intracellular = self.param_d[self.current_cell_def]["intracellular"]
+            if not intracellular or intracellular.get("type") != "roadrunner":
+                self.param_d[self.current_cell_def]["intracellular"] = {"type": "roadrunner", "sbml_filename": "", "intracellular_dt": "", "sbml_maps": []}
+                self.ode_sbml_frame.fill_gui(self.current_cell_def)
             self.ode_sbml_frame.show()
 
         elif index == 3:

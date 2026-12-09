@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import QTreeWidgetItem
 from PyQt5 import QtCore
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import QMessageBox, QTableWidgetItem, QLineEdit
+from sbml_intra import parse_sbml_maps
 
 
 def invertf2s(sval):  # takes a numeric string, converts to float, returns string with num_dec decimal places.
@@ -1181,28 +1182,20 @@ def populate_tree_cell_defs(cell_def_tab, skip_validate, pkpd_flag=False):
                     # <intracellular type="roadrunner">
                     #     <sbml_filename>./config/demo.xml</sbml_filename>
                     #     <intracellular_dt>0.01</intracellular_dt>
-                    #     <map PC_substrate="oxygen" sbml_species="Oxygen"/>
-                    #     <map PC_substrate="NADH" sbml_species="NADH"/>
-                    #     <map PC_phenotype="da" sbml_species="apoptosis_rate"/>
-                    #     <map PC_phenotype="mms" sbml_species="migration_speed"/>
-                    #     <map PC_phenotype="ssr_lactate" sbml_species="Lac_Secretion_Rate"/>
-                    #     <map PC_phenotype="ctr_0_0" sbml_species="Transition_Rate"/>
+                    #     <map type="io" physicell_name="intracellular oxygen" sbml_species="Oxygen"/>
+                    #     <map type="output" physicell_name="apoptosis" sbml_species="apoptosis_rate"/>
+                    # The legacy syntax (<map PC_substrate="oxygen" sbml_species="Oxygen"/>, etc.) is converted on parse;
+                    # see sbml_intra.sbml_map_from_xml_attrib.
                     cell_def_tab.param_d[cell_def_name]["intracellular"]["type"] = "roadrunner" 
 
                     cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_filename"] = uep_intracellular.find("sbml_filename").text if uep_intracellular.find("sbml_filename") is not None else None
                     cell_def_tab.param_d[cell_def_name]["intracellular"]["intracellular_dt"] = uep_intracellular.find("intracellular_dt").text if uep_intracellular.find("intracellular_dt") is not None else None
 
-                    cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"] = []
-                    for mymap in uep_intracellular.findall('map'):
-                        # save triplets 
-                        if 'PC_substrate' in mymap.attrib.keys():
-                            cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"].append(['PC_substrate',mymap.attrib['PC_substrate'], mymap.attrib['sbml_species'] ])
-                        elif 'PC_phenotype' in mymap.attrib.keys():
-                            cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"].append(['PC_phenotype',mymap.attrib['PC_phenotype'], mymap.attrib['sbml_species'] ])
-                        elif 'PC_custom_data' in mymap.attrib.keys():
-                            cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"].append(['PC_custom_data',mymap.attrib['PC_custom_data'], mymap.attrib['sbml_species'] ])
-
-                    print("\n--> ",cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"])
+                    sbml_maps, num_legacy = parse_sbml_maps(uep_intracellular)
+                    cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"] = sbml_maps
+                    if num_legacy > 0:
+                        print(f"populate_tree_cell_defs.py: converted {num_legacy} legacy SBML map(s) (PC_substrate/PC_phenotype/PC_custom_data) in {cell_def_name}; "
+                              "their type (io, input, or output) is unset and must be chosen in Cell Types -> Intracellular before PhysiCell will accept them.")
 
                     # msg = f"WARNING: a roadrunner intracellular model was detected, but it is not currently possible to modify its parameters from the Studio."
                     # print(msg)
