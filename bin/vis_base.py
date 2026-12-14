@@ -1903,6 +1903,11 @@ class VisBase():
 
     def remove_cells_cbar_axes(self):
         # Remove the cells' scalar colorbar (cax2) and its histogram (cax_hist), if present.
+        # Newer matplotlib (seen with 3.11; not 3.9) runs Colorbar.remove() when cax2 is removed, and when cax2 lives in a
+        # sub-gridspec (histogram layout) that moves the mappable's Axes (ax0) into the colorbar row's cell,
+        # shrinking the main plot. Remember ax0's place and restore it afterwards.
+        ax0 = getattr(self, 'ax0', None)
+        ax0_spec = ax0.get_subplotspec() if ax0 is not None else None
         for name in ('cax_hist', 'cax2'):
             ax = getattr(self, name, None)
             if ax is not None:
@@ -1911,6 +1916,8 @@ class VisBase():
                 except:
                     pass
                 setattr(self, name, None)
+        if ax0_spec is not None and ax0.get_subplotspec() is not ax0_spec:
+            ax0.set_subplotspec(ax0_spec)
         self.cbar2 = None   # its Axes is gone; do not draw into it again
         self.set_cells_cbar_row_height(False)
 
