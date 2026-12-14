@@ -23,7 +23,7 @@
     </overall>
 
     <parallel>
-        <omp_num_threads>1</omp_num_threads>
+        <omp_num_threads>6</omp_num_threads>
     </parallel>
 
     <save>
@@ -35,10 +35,11 @@
         <SVG>
             <interval units="min">60</interval>
             <enable>true</enable>
-            <plot_substrate enabled="false" limits="false">
+            <plot_substrate enabled="false" limits="true">
                 <substrate>substrate</substrate>
-                <min_conc />
-                <max_conc />
+                <colormap>YlOrRd</colormap>
+                <min_conc>0</min_conc>
+                <max_conc>1</max_conc>
             </plot_substrate>
         </SVG>
         <legacy_data>
@@ -50,7 +51,7 @@
         <legacy_random_points_on_sphere_in_divide>false</legacy_random_points_on_sphere_in_divide>
         <virtual_wall_at_domain_edge>true</virtual_wall_at_domain_edge>
         <disable_automated_spring_adhesions>false</disable_automated_spring_adhesions>
-        <random_seed>0</random_seed>
+        <random_seed>63</random_seed>
     </options>
 
     <microenvironment_setup>
@@ -87,10 +88,10 @@
             <phenotype>
                 <cycle code="6" name="Flow cytometry model (separated)">
                     <phase_durations units="min">
-                        <duration index="0" fixed_duration="false">300.</duration>
-                        <duration index="1" fixed_duration="true">480.</duration>
-                        <duration index="2" fixed_duration="true">240.</duration>
-                        <duration index="3" fixed_duration="true">60.</duration>
+                        <duration index="0" fixed_duration="false">300.0</duration>
+                        <duration index="1" fixed_duration="true">480.0</duration>
+                        <duration index="2" fixed_duration="true">240.0</duration>
+                        <duration index="3" fixed_duration="true">60.0</duration>
                     </phase_durations>
                     <standard_asymmetric_division enabled="False">
                         <asymmetric_division_probability name="default" units="dimensionless">1.0</asymmetric_division_probability>
@@ -184,9 +185,9 @@
                     </substrate>
                 </secretion>
                 <cell_interactions>
-                    <apoptotic_phagocytosis_rate units="1/min">0.0</apoptotic_phagocytosis_rate>
-                    <necrotic_phagocytosis_rate units="1/min">0.0</necrotic_phagocytosis_rate>
-                    <other_dead_phagocytosis_rate units="1/min">0.0</other_dead_phagocytosis_rate>
+                    <apoptotic_phagocytosis_rate units="1/min">0</apoptotic_phagocytosis_rate>
+                    <necrotic_phagocytosis_rate units="1/min">0</necrotic_phagocytosis_rate>
+                    <other_dead_phagocytosis_rate units="1/min">0</other_dead_phagocytosis_rate>
                     <live_phagocytosis_rates>
                         <phagocytosis_rate name="default" units="1/min">0</phagocytosis_rate>
                     </live_phagocytosis_rates>
@@ -213,42 +214,23 @@
                 <sample conserved="false" units="dimensionless" description="">1.0</sample>
             </custom_data>
             <initial_parameter_distributions enabled="false">
-                <distribution enabled="false" type="Uniform" check_base="false">
-                    <behavior>substrate secretion target</behavior>
-                    <min>0.01</min>
-                    <max>0.99</max>
-                </distribution>
-                <distribution enabled="false" type="Normal" check_base="false">
-                    <behavior>substrate uptake</behavior>
-                    <mu>0.005</mu>
-                    <sigma>0.0005</sigma>
-                    <lower_bound>0</lower_bound>
-                </distribution>
-                <distribution enabled="false" type="LogNormal" check_base="false">
-                    <behavior>substrate secretion</behavior>
-                    <mu>2</mu>
-                    <sigma>1</sigma>
-                    <lower_bound>0.01</lower_bound>
-                    <upper_bound>1000</upper_bound>
+                <distribution enabled="false" type="Log10Normal" check_base="true">
+                    <behavior>Volume</behavior>
+                    <mu>4</mu>
+                    <sigma>2</sigma>
+                    <upper_bound>100000</upper_bound>
                 </distribution>
                 <distribution enabled="false" type="LogUniform" check_base="true">
-                    <behavior>Volume</behavior>
-                    <min>100</min>
-                    <max>10000</max>
-                </distribution>
-                <distribution enabled="false" type="Log10Normal" check_base="false">
-                    <behavior>custom:sample</behavior>
-                    <mu>2</mu>
-                    <sigma>2</sigma>
-                    <lower_bound>10</lower_bound>
-                    <upper_bound>1000</upper_bound>
+                    <behavior>apoptosis</behavior>
+                    <min>1e-6</min>
+                    <max>1e-2</max>
                 </distribution>
             </initial_parameter_distributions>
         </cell_definition>
     </cell_definitions>
 
     <initial_conditions>
-        <cell_positions type="csv" enabled="false">
+        <cell_positions type="csv" enabled="true">
             <folder>./config</folder>
             <filename>cells.csv</filename>
         </cell_positions>
@@ -258,7 +240,7 @@
         <rulesets>
             <ruleset protocol="CBHG" version="3.0" format="csv" enabled="true">
                 <folder>./config</folder>
-                <filename>rules0.csv</filename>
+                <filename>cell_rules.csv</filename>
             </ruleset>
         </rulesets>
         <settings />
