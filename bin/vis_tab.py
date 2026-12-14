@@ -900,9 +900,10 @@ class Vis(VisBase, QWidget):
         vals = vals[np.isfinite(vals)]
         ymax = 0
         if vals.size > 0:
-            edges = np.histogram_bin_edges(vals, bins='auto', range=(xmin, xmax))
-            if len(edges) - 1 > max_bins:
-                edges = np.linspace(xmin, xmax, max_bins + 1)
+            # Sturges' rule on [cmin, cmax], capped. Do not use bins='auto': its Freedman-Diaconis width comes from
+            # the IQR, which for skewed data (e.g. most values ~1e-10, a few at 1) gives billions of bins -> out of memory.
+            nbins = int(min(max_bins, np.ceil(np.log2(vals.size)) + 1))
+            edges = np.linspace(xmin, xmax, nbins + 1)
             counts, edges = np.histogram(vals, bins=edges)   # values outside [cmin, cmax] are not counted
             centers = 0.5 * (edges[:-1] + edges[1:])
             colors = self.cbar2.cmap(self.cbar2.norm(centers))
