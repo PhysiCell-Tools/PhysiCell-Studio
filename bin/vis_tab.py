@@ -500,9 +500,15 @@ class Vis(VisBase, QWidget):
             if filter_out(child):
                 continue
 
-            if self.show_fibres and child.attrib['type'] in ["ecm", "fiber", "fibre", "matrix", "rod"]:
-                
+            # Fibres (PhysiMeSS) are drawn in the SVG as <line> elements, cells as <circle>s.
+            # Detect fibres by that, not by cell type name, since names vary (e.g., "fibre_horizontal").
+            is_fibre = any(elm.tag.endswith('line') for elm in child) \
+                or child.attrib.get('type') in ["ecm", "fiber", "fibre", "matrix", "rod"]
+            if self.show_fibres and is_fibre:
+
                     for line in child:
+                        if not line.tag.endswith('line'):
+                            continue
                         x1 = float(line.attrib['x1'])
                         x1 = x1/self.x_range * self.x_range + self.xmin
                         x2 = float(line.attrib['x2'])

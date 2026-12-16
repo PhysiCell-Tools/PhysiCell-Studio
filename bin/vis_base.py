@@ -3181,7 +3181,8 @@ class VisBase():
         # You can set `facecolor` with an array for each patch,
         # while you can only set `facecolors` with a value for all.
         
-        patches = [Polygon(poly, closed=True, color=self.fibre_colors[clr]) for poly, clr in polys]
+        # unknown color names fall back to matplotlib's own named colors
+        patches = [Polygon(poly, closed=True, color=self.fibre_colors.get(clr, clr)) for poly, clr in polys]
         collection = PatchCollection(patches, match_original=True, **kwargs)
         # I think the next lines never got called somehow
         # if c is not None:
