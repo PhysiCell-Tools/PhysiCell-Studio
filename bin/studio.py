@@ -63,7 +63,7 @@ from uq_physicell_db import open_uq_database_cb, open_database_at_startup
 try:
     from galaxy_ie_helpers import put, find_matching_history_ids, get
 except:
-    print("----- Note: cannot import from galaxy_ie_helpers ")
+    # print("----- Note: cannot import from galaxy_ie_helpers ")
     pass
 
 try:

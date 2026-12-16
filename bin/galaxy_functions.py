@@ -21,7 +21,7 @@ from studio_classes import DoubleValidatorWidgetBounded, QCheckBox_custom
 try:
     from galaxy_ie_helpers import put, find_matching_history_ids, get, get_user_history, get_galaxy_connection
 except:
-    print("----- Note: cannot import from galaxy_ie_helpers")
+    # print("----- Note: cannot import from galaxy_ie_helpers")
     pass
 
 

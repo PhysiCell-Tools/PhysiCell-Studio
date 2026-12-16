@@ -834,7 +834,7 @@ class Rules(StudioTab):
             key0 = cell_type
         else:
             key0 = self.celltype_combobox.currentText()
-        print(f"---    cell_type (1)= {cell_type}")
+        # print(f"---    cell_type (1)= {cell_type}")
         btokens = behavior.split()
         if len(btokens) == 0:
             return
