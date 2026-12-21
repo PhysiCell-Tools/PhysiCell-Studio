@@ -267,6 +267,7 @@ class Vis(VisBase, QWidget):
     # Dependent on 2D/3D
     def update_plots(self):
         self.ax0.cla()
+        self.frame_cells_df = None  # set by plot_cell_scalar for this frame
         if self.substrates_checked_flag:  # do first so cells are plotted on top
             self.plot_substrate(self.current_frame)
         
@@ -282,16 +283,10 @@ class Vis(VisBase, QWidget):
                 self.plot_cell_scalar(self.current_frame)
 
             if self.graph_display_type != 'NONE':
-                df_cells = self.get_current_cells_df()
+                # reuse the cells df already loaded by plot_cell_scalar (if any) instead of re-parsing the frame
+                df_cells = self.frame_cells_df if self.frame_cells_df is not None else self.get_current_cells_df()
                 if df_cells is not None:
-                    xvals = df_cells['position_x']
-                    yvals = df_cells['position_y']
-                    for c1,c2 in self.attachments:
-                        # attachments/neighbors come from the raw graph file and include
-                        # every cell, regardless of the cell-type filter; skip an edge
-                        # whose cell was filtered out of df_cells rather than KeyError.
-                        if c1 in xvals.index and c2 in xvals.index:
-                            self.ax0.plot([xvals[c1], xvals[c2]], [yvals[c1], yvals[c2]], 'k-', lw=0.5)
+                    self.plot_attachments(df_cells['position_x'], df_cells['position_y'])
 
         # show grid(s), but only if Cells or Substrates checked?
         if self.show_voxel_grid:
@@ -377,7 +372,24 @@ class Vis(VisBase, QWidget):
                     if len(atts.strip()) > 0:
                         for att in atts.split(","):
                             self.attachments.add(tuple(sorted([int(cell), int(att.strip())])))
-            
+
+    def plot_attachments(self, xvals, yvals):
+        # Draw all edges as a single LineCollection (one artist) rather than one ax.plot() per edge,
+        # which creates thousands of Line2D artists and makes rendering very slow.
+        if not self.attachments:
+            return
+        edges = np.array(list(self.attachments), dtype=np.int64)
+        # attachments/neighbors come from the raw graph file and include every cell, regardless of
+        # the cell-type filter; drop edges whose cells were filtered out of the cells df.
+        keep = np.isin(edges[:, 0], xvals.index.values) & np.isin(edges[:, 1], xvals.index.values)
+        edges = edges[keep]
+        if len(edges) == 0:
+            return
+        x1 = xvals.loc[edges[:, 0]].to_numpy(); y1 = yvals.loc[edges[:, 0]].to_numpy()
+        x2 = xvals.loc[edges[:, 1]].to_numpy(); y2 = yvals.loc[edges[:, 1]].to_numpy()
+        segments = np.stack([np.column_stack([x1, y1]), np.column_stack([x2, y2])], axis=1)
+        self.ax0.add_collection(LineCollection(segments, colors='k', linewidths=0.5))
+
     #------------------------------------------------------------
     # not currently used, but maybe useful
     def plot_vecs(self):
@@ -711,10 +723,8 @@ class Vis(VisBase, QWidget):
         else:
             cell_plot = self.circles(xvals,yvals, s=cell_radii, c=cell_scalar, cmap=cbar_name, vmin=vmin, vmax=vmax)
 
-        if self.graph_display_type != 'NONE':
-            for c1,c2 in self.attachments:
-                self.ax0.plot([xvals[c1], xvals[c2]], [yvals[c1], yvals[c2]], 'k-', lw=0.5)
-    
+        # (attachment edges are drawn once in update_plots)
+
         if self.cax2:
             self.remove_cells_cbar_axes()
 
@@ -758,6 +768,7 @@ class Vis(VisBase, QWidget):
 
         mcds = pyMCDS(xml_file_root, self.output_dir, microenv=False, graph=False, verbose=False)
         df_cells = self.get_mcds_cells_df(mcds)
+        self.frame_cells_df = df_cells  # reused by update_plots for drawing attachment edges
         total_min = mcds.get_time()  # warning: can return float that's epsilon from integer value
 
         try:
