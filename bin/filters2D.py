@@ -65,7 +65,7 @@ class FilterUI2DWindow(QWidget):
         glayout.addWidget(self.cell_nucleus_checkbox, idx_row,2,1,1) # w, row, column, rowspan, colspan
 
         self.fibres_checkbox = QCheckBox_custom('fibres')
-        self.fibres_checkbox.setChecked(getattr(self.vis_tab, 'show_fibres', True))
+        self.fibres_checkbox.setChecked(getattr(self.vis_tab, 'fibres', False))
         self.fibres_checkbox.clicked.connect(self.fibres_cb)
         glayout.addWidget(self.fibres_checkbox, idx_row,3,1,1) # w, row, column, rowspan, colspan
 
@@ -196,7 +196,7 @@ This overlays edges representing cell-cell interactions on the Plot tab. Note th
         glayout.addWidget(self.voxel_grid_checkbox, idx_row,0,1,1) # w, row, column, rowspan, colspan
 
         #------
-        self.mech_grid_checkbox = QCheckBox_custom('mech')
+        self.mech_grid_checkbox = QCheckBox_custom('custom')
         self.mech_grid_checkbox.clicked.connect(self.mech_grid_cb)
         glayout.addWidget(self.mech_grid_checkbox, idx_row,1,1,1) # w, row, column, rowspan, colspan
 
