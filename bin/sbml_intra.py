@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 # from multivariate_rules import Window_plot_rules
-from studio_classes import ExtendedCombo, HoverWarning
+from studio_classes import ExtendedCombo, HoverQuestion
 from studio_functions import show_studio_warning_window
 from xml_constants import *
 
@@ -192,7 +192,7 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
         self.map_syntax_combo.addItem("new: type + physicell_name (signals/behaviors)")         # index 1
         self.map_syntax_combo.currentIndexChanged.connect(self.map_syntax_changed)
         hbox.addWidget(self.map_syntax_combo)
-        self.map_syntax_warning = HoverWarning("This combobox allows selecting either 'legacy' or 'new' syntax. Legacy applies to PhysiCell version < 1.15.0.\nWe recommend converting a legacy XML syntax (<intracellular type='roadrunner'>) to the new syntax if using >= 1.15.0.\nAsk for help if you need it.")
+        self.map_syntax_warning = HoverQuestion("This combobox allows selecting either 'legacy' or 'new' syntax. Legacy applies to PhysiCell version < 1.15.0.\nWe recommend converting a legacy XML syntax (<intracellular type='roadrunner'>) to the new syntax if using >= 1.15.0.\nAsk for help if you need it.")
         self.map_syntax_warning.show_icon()   # HoverWarning starts empty; always show this note
         hbox.addWidget(self.map_syntax_warning)
         hbox.addStretch(1)
