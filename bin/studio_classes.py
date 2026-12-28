@@ -5,7 +5,7 @@ from PyQt5 import QtCore
 from PyQt5.QtCore import Qt, QEvent, QTimer
 from PyQt5.QtWidgets import QFrame, QCheckBox, QWidget, QLineEdit, QComboBox, QLabel, QCompleter, QToolTip, QRadioButton, QVBoxLayout, QDialog, QMessageBox
 from PyQt5.QtSvg import QSvgWidget
-from PyQt5.QtGui import QValidator, QDoubleValidator, QFocusEvent
+from PyQt5.QtGui import QValidator, QDoubleValidator, QIntValidator, QFocusEvent
 from PyQt5.QtCore import Qt, QSortFilterProxyModel, QEvent, QByteArray
 
 import matplotlib.pyplot as plt
@@ -537,6 +537,26 @@ class DoubleValidatorOpenInterval(QDoubleValidator):
                 state = QDoubleValidator.Intermediate
 
         return state, value, pos
+
+class PositiveDoubleValidator(DoubleValidatorOpenInterval):
+    # only allows values > 0 (e.g., time steps); 0 and negatives are never Acceptable
+    def __init__(self, parent=None):
+        super().__init__(bottom=0.0, parent=parent)
+
+class PositiveIntValidator(QIntValidator):
+    # only allows integers >= 1 (e.g., # threads); 0 and negatives cannot be typed
+    def __init__(self, parent=None):
+        super().__init__(1, 2147483647, parent)
+
+    def validate(self, text, pos):
+        # QIntValidator treats "0" as Intermediate (could still become valid);
+        # for a positive integer, a zero value can never become valid, so reject it.
+        try:
+            if int(text) == 0:
+                return QValidator.Invalid, text, pos
+        except ValueError:
+            pass
+        return super().validate(text, pos)
 
 ##### Custom validators
 
