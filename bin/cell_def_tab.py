@@ -50,7 +50,7 @@ from PyQt5 import QtCore, QtGui
 from PyQt5.QtWidgets import *
 from PyQt5.QtSvg import QSvgWidget
 from PyQt5.QtGui import QIcon, QFont, QStandardItemModel, QValidator
-from studio_classes import QLabelSeparator, ExtendedCombo, QLineEdit_custom, OptionalDoubleValidator, DoubleValidatorOpenInterval, DoubleValidatorWidgetBounded, AttackRateValidator, QRadioButton_custom, HoverWarning, HoverQuestion, StudioTab, QComboBox_custom, QCheckBox_custom
+from studio_classes import QLabelSeparator, ExtendedCombo, QLineEdit_custom, OptionalDoubleValidator, DoubleValidatorOpenInterval, DoubleValidatorWidgetBounded, AttackRateValidator, QRadioButton_custom, HoverWarning, HoverQuestion, StudioTab, QComboBox_custom, QCheckBox_custom, QMessageBoxDontShowAgain
 from rules_tab import create_reserved_words, find_and_replace_rule_cell
 from sbml_intra import SBML_ODEs
 from physiboss_intra import PhysiBoSS_Frame
@@ -403,7 +403,7 @@ class CellDef(StudioTab):
                 continue
             if attach != 0.0 and adhesion != 0.0:
                 flagged.append(cdname)
-        if flagged:
+        if flagged and not QMessageBoxDontShowAgain.is_suppressed("attachment_and_adhesion"):
             names = ", ".join(flagged)
             warn_msg = (
                 f"Warning: the following cell type(s) have a non-zero attachment rate "
@@ -412,7 +412,7 @@ class CellDef(StudioTab):
                 "Using both simultaneously may produce unintended adhesion behaviour. "
                 "We recommend setting one of them to 0, but you may continue if you really want to."
             )
-            msgBox = QMessageBox()
+            msgBox = QMessageBoxDontShowAgain("attachment_and_adhesion")
             msgBox.setIcon(QMessageBox.Warning)
             msgBox.setTextFormat(Qt.RichText)
             msgBox.setText(warn_msg)
@@ -435,14 +435,14 @@ class CellDef(StudioTab):
                 if attach != 0.0 and max_num_attach != 6:
                     flagged.append(cdname)
 
-            if flagged:
+            if flagged and not QMessageBoxDontShowAgain.is_suppressed("2D_max_attachments"):
                 names = ", ".join(flagged)
                 warn_msg = (
                     f"Warning: you have defined a 2D model, but the following cell type(s) have a non-zero attachment rate and the max number of attachments is not 6 (which it typically would be).<br><br>"
                     f"<b>{names}</b><br><br>"
                     "Do you want to continue?"
                 )
-                msgBox = QMessageBox()
+                msgBox = QMessageBoxDontShowAgain("2D_max_attachments")
                 msgBox.setIcon(QMessageBox.Warning)
                 msgBox.setTextFormat(Qt.RichText)
                 msgBox.setText(warn_msg)
@@ -2806,11 +2806,12 @@ class CellDef(StudioTab):
             print(f'cell_def_tab.py: intracellular is SBML ODEs; ')
             # if "intracellular" not in self.param_d[self.current_cell_def].keys():
                 # self.param_d[self.current_cell_def]["intracellular"] = {}
-            self.param_d[self.current_cell_def]["intracellular"] = {}
+            # Keep existing roadrunner params (e.g., sbml_maps, map_syntax read from the XML);
+            # only start fresh when switching from none/another intracellular type.
+            intra = self.param_d[self.current_cell_def]["intracellular"]
+            if intra is None or intra.get("type") != "roadrunner":
+                self.param_d[self.current_cell_def]["intracellular"] = {"type": "roadrunner", "map_syntax": "legacy", "sbml_maps": []}
             print(f'self.param_d[self.current_cell_def]["intracellular"] ={self.param_d[self.current_cell_def]["intracellular"]}')
-
-            if "type" not in self.param_d[self.current_cell_def]["intracellular"].keys():
-                self.param_d[self.current_cell_def]["intracellular"]["type"] = "roadrunner"
             self.ode_sbml_frame.show()
 
         elif index == 3:
