@@ -69,6 +69,10 @@ class FilterUI2DWindow(QWidget):
         self.fibres_checkbox.clicked.connect(self.fibres_cb)
         glayout.addWidget(self.fibres_checkbox, idx_row,3,1,1) # w, row, column, rowspan, colspan
 
+        self.fibres_question_label = HoverQuestion("nucleus and fibres only supported for .svg")
+        self.fibres_question_label.show_icon()
+        glayout.addWidget(self.fibres_question_label, idx_row,4,1,1) # w, row, column, rowspan, colspan
+
         idx_row += 1
         self.cells_csv_button = QPushButton("Save snap.csv")
         self.cells_csv_button.setStyleSheet("background-color: lightgreen;")
