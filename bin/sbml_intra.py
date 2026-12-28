@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 # from multivariate_rules import Window_plot_rules
-from studio_classes import ExtendedCombo
+from studio_classes import ExtendedCombo, HoverQuestion
 from studio_functions import show_studio_warning_window
 from xml_constants import *
 
@@ -84,6 +84,13 @@ class SBML_ODEs(QWidget):
         self.num_cols = icol
         # print("self.num_cols = ",self.num_cols)
 
+        # table columns' indices for the new <map> syntax:
+        #   <map type="io" physicell_name="intracellular oxygen" sbml_species="Oxygen"/>
+        self.new_type_idx = 0
+        self.new_name_idx = 1
+        self.new_species_idx = 2
+        self.new_map_types = ['', 'io', 'input', 'output']
+
         self.num_maps = 0
 
         # self.studio_flag = studio_flag
@@ -127,7 +134,7 @@ class SBML_ODEs(QWidget):
         # myhints.resize(pixmap.width(), pixmap.height())
         # self.sbml_tab_layout.addWidget(myhints)
 
-        s = f"The syntax in the table below applies to PhysiCell >= 1.13.0.\n \
+        s = f"The syntax in the table below applies to PhysiCell >= 1.13.0 and <= 1.14.2.\n \
 For each row, you are allowed only one entry in columns 1-3. The other two columns' entries\n \
 must be empty. The 1st, 3rd, and 4th columns are straightforward:\n \
   col 1) the 'substrate' will be one in your Microenvironment\n \
@@ -175,9 +182,39 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
 # Target solid nuclear           v       vtsn      vtsn\n \
 # Target fluid fraction          v       vff       vff\n"
 
+        #----------------------------
+        # Choice of <map> syntax: legacy (PC_substrate/PC_phenotype/PC_custom_data attributes)
+        # or new (type="io|input|output" + physicell_name attributes).
+        hbox = QHBoxLayout()
+        hbox.addWidget(QLabel("<map> syntax"))
+        self.map_syntax_combo = QComboBox()
+        self.map_syntax_combo.addItem("legacy: PC_substrate / PC_phenotype / PC_custom_data")   # index 0
+        self.map_syntax_combo.addItem("new: type + physicell_name (signals/behaviors)")         # index 1
+        self.map_syntax_combo.currentIndexChanged.connect(self.map_syntax_changed)
+        hbox.addWidget(self.map_syntax_combo)
+        self.map_syntax_warning = HoverQuestion("This combobox allows selecting either 'legacy' or 'new' syntax. Legacy applies to PhysiCell version < 1.15.0.\nWe recommend converting a legacy XML syntax (<intracellular type='roadrunner'>) to the new syntax if using >= 1.15.0.\nAsk for help if you need it.")
+        self.map_syntax_warning.show_icon()   # HoverWarning starts empty; always show this note
+        hbox.addWidget(self.map_syntax_warning)
+        hbox.addStretch(1)
+        self.sbml_tab_layout.addLayout(hbox)
+
         # explain_syntax = QLabel("The syntax in the table below applies to PhysiCell 1.14.0. ")
-        explain_syntax = QLabel(s)
-        self.sbml_tab_layout.addWidget(explain_syntax)
+        self.legacy_syntax_label = QLabel(s)
+        self.sbml_tab_layout.addWidget(self.legacy_syntax_label)
+
+        s_new = "In the new syntax, each row maps a PhysiCell name to an SBML species:\n \
+  col 1) 'type':\n \
+       input  - PhysiCell -> SBML (a signal sets the species)\n \
+       output - SBML -> PhysiCell (the species sets a behavior)\n \
+       io     - both directions (e.g., 'intracellular oxygen')\n \
+  col 2) 'PhysiCell name' uses the signal/behavior names of the Rules, e.g.,\n \
+       'intracellular oxygen', 'apoptosis', 'migration speed', 'lactate secretion',\n \
+       'exit from cycle phase 0', 'custom:my_var'\n \
+  col 3) 'SBML species' will be one in your SBML file.\n \
+(SCROLL DOWN to see the table of mappings)"
+        self.new_syntax_label = QLabel(s_new)
+        self.sbml_tab_layout.addWidget(self.new_syntax_label)
+        self.new_syntax_label.hide()
 
 
         ly = QVBoxLayout()
@@ -355,7 +392,76 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
         # self.maps_table.addStretch(1)  # not sure about this, but keeps buttons shoved to left
 
         vlayout.addWidget(self.maps_table)
+
+        #------- table for the new <map type=".." physicell_name=".." sbml_species=".."> syntax
+        self.maps_table_new = QTableWidget()
+        self.maps_table_new.setColumnCount(3)
+        self.maps_table_new.setRowCount(self.max_map_table_rows)
+        self.maps_table_new.setMinimumHeight(400)
+        self.maps_table_new.setHorizontalHeaderLabels(['type','PhysiCell name','SBML species'])
+        self.maps_table_new.setColumnWidth(self.new_type_idx, 90)
+        self.maps_table_new.setColumnWidth(self.new_name_idx, 250)
+        self.maps_table_new.setColumnWidth(self.new_species_idx, 200)
+
+        self.physicell_name_completer = QCompleter([])
+        self.physicell_name_completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self.physicell_name_completer.setFilterMode(Qt.MatchContains)
+
+        for irow in range(self.max_map_table_rows):
+            w_type = QComboBox()
+            w_type.setEditable(True)   # allow other types, if PhysiCell adds more
+            w_type.addItems(self.new_map_types)
+            self.maps_table_new.setCellWidget(irow, self.new_type_idx, w_type)
+
+            w_name = MyQLineEdit()
+            w_name.setFrame(False)
+            w_name.wrow = irow
+            w_name.wcol = self.new_name_idx
+            w_name.setCompleter(self.physicell_name_completer)
+            self.maps_table_new.setCellWidget(irow, self.new_name_idx, w_name)
+
+            w_species = MyQLineEdit()
+            w_species.setFrame(False)
+            w_species.wrow = irow
+            w_species.wcol = self.new_species_idx
+            self.maps_table_new.setCellWidget(irow, self.new_species_idx, w_species)
+
+        vlayout.addWidget(self.maps_table_new)
+        self.maps_table_new.hide()
+
         return vlayout
+
+    #--------------------------------------------------------
+    def use_new_syntax(self):
+        return self.map_syntax_combo.currentIndex() == 1
+
+    #--------------------------------------------------------
+    def map_syntax_changed(self, idx):
+        new_flag = (idx == 1)
+        self.maps_table.setVisible(not new_flag)
+        self.legacy_syntax_label.setVisible(not new_flag)
+        self.maps_table_new.setVisible(new_flag)
+        self.new_syntax_label.setVisible(new_flag)
+
+        cdef = self.celldef_tab.current_cell_def
+        try:
+            if cdef is not None and self.celldef_tab.param_d[cdef]["intracellular"] is not None:
+                self.celldef_tab.param_d[cdef]["intracellular"]["map_syntax"] = "new" if new_flag else "legacy"
+        except Exception:
+            pass
+
+    #--------------------------------------------------------
+    def update_physicell_name_completer(self):
+        # signals + behaviors (same names as used by Rules) for the "PhysiCell name" column
+        try:
+            self.substrates = list(self.celldef_tab.substrate_list)
+            names = []
+            for name in self.create_signal_list() + self.create_response_list():
+                if name not in names:
+                    names.append(name)
+            self.physicell_name_completer.model().setStringList(names)
+        except Exception as e:
+            print("sbml_intra.py: update_physicell_name_completer(): ", e)
 
         #--------------------------------------------------------
     def sizeHint(self):
@@ -384,6 +490,12 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
             for idx in range(self.num_cols):
                 self.maps_table.cellWidget(irow, idx).setText('')
 
+        # new-syntax table (cheap enough to clear every row)
+        for irow in range(self.max_map_table_rows):
+            self.maps_table_new.cellWidget(irow, self.new_type_idx).setCurrentText('')
+            self.maps_table_new.cellWidget(irow, self.new_name_idx).setText('')
+            self.maps_table_new.cellWidget(irow, self.new_species_idx).setText('')
+
         self.num_maps = 0
 
     #-----------------------------------------------------------
@@ -401,8 +513,21 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
             print("---- sbml_intra.py: fill_map(): missing 'sbml_maps'. Creating empty dict.")
             msg = f'Error: "sbml_maps" not in dictionary'
             # show_studio_warning_window(msg)
-            self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"] = {}
-            return 
+            self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"] = []
+            return
+
+        if self.celldef_tab.param_d[cdef]["intracellular"].get("map_syntax", "legacy") == "new":
+            # sbml_maps = [['io', 'intracellular oxygen', 'Oxygen'], ['output', 'apoptosis', 'apoptosis_rate'], ...]
+            for sbml_map in self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"]:
+                if irow >= self.max_map_table_rows:
+                    break
+                self.maps_table_new.cellWidget(irow, self.new_type_idx).setCurrentText(sbml_map[0])
+                self.maps_table_new.cellWidget(irow, self.new_name_idx).setText(sbml_map[1])
+                self.maps_table_new.cellWidget(irow, self.new_species_idx).setText(sbml_map[2])
+                irow += 1
+            self.num_maps = irow
+            print("fill_map() (new syntax):  num_maps=",self.num_maps)
+            return
 
         for sbml_map in self.celldef_tab.param_d[self.celldef_tab.current_cell_def]["intracellular"]["sbml_maps"]:
             print("sbml_map=",sbml_map)
@@ -440,6 +565,23 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
         # [['PC_substrate', 'oxygen', 'Oxygen'], ['PC_substrate', 'lactate', 'Lactate'], ['PC_substrate', 'glucose', 'Glucose'], ['PC_phenotype', 'da', 'apoptosis_rate'], ['PC_phenotype', 'mms', 'migration_speed'], ['PC_phenotype', 'ssr_lactate', 'Lac_Secretion_Rate'], ['PC_phenotype', 'ctr_0_0', 'Transition_Rate']]
 
         self.num_maps = 0
+
+        if self.use_new_syntax():
+            self.celldef_tab.param_d[cdef]["intracellular"]["map_syntax"] = "new"
+            for irow in range(self.max_map_table_rows):
+                map_type = self.maps_table_new.cellWidget(irow, self.new_type_idx).currentText().strip()
+                pc_name = self.maps_table_new.cellWidget(irow, self.new_name_idx).text().strip()
+                species = self.maps_table_new.cellWidget(irow, self.new_species_idx).text().strip()
+                if len(species) > 0 and len(pc_name) > 0:
+                    if len(map_type) == 0:
+                        map_type = "io"   # TODO: confirm PhysiCell's default
+                    self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"].append([map_type, pc_name, species])
+                    self.num_maps += 1
+            print("---------- read_map() (new syntax):  num_maps=",self.num_maps)
+            print("           sbml_maps= ", self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"])
+            return
+
+        self.celldef_tab.param_d[cdef]["intracellular"]["map_syntax"] = "legacy"
         for irow in range(self.max_map_table_rows):
             # self.maps_substrate_idx = 0
             # self.maps_phenotype_idx = 1
@@ -652,6 +794,15 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
         if "intracellular_dt" in self.celldef_tab.param_d[cdname]["intracellular"].keys(): 
             self.dt_w.setText(self.celldef_tab.param_d[cdname]["intracellular"]["intracellular_dt"])
 
+        # select the <map> syntax (shows the matching table) before filling it
+        new_flag = self.celldef_tab.param_d[cdname]["intracellular"].get("map_syntax", "legacy") == "new"
+        self.map_syntax_combo.blockSignals(True)
+        self.map_syntax_combo.setCurrentIndex(1 if new_flag else 0)
+        self.map_syntax_combo.blockSignals(False)
+        self.map_syntax_changed(self.map_syntax_combo.currentIndex())
+
+        self.update_physicell_name_completer()
+
         self.fill_map()
 
         # self.clear_comboboxes()
@@ -769,10 +920,15 @@ The entry in column 2), 'phenotype', needs more explanation:\n\n"
         elm.tail = "\n" + indent12
 
         maps = self.celldef_tab.param_d[cdef]["intracellular"]["sbml_maps"]
+        new_syntax = self.celldef_tab.param_d[cdef]["intracellular"].get("map_syntax", "legacy") == "new"
         for mymap in maps:
             print("        mymap= ",mymap)
-        #     <map PC_substrate="oxygen" sbml_species="Oxygen"/>
-            elm = ET.SubElement(intracell, "map",{mymap[0]:mymap[1], "sbml_species":mymap[2]})
+            if new_syntax:
+            #     <map type="io" physicell_name="intracellular oxygen" sbml_species="Oxygen"/>
+                elm = ET.SubElement(intracell, "map",{"type":mymap[0], "physicell_name":mymap[1], "sbml_species":mymap[2]})
+            else:
+            #     <map PC_substrate="oxygen" sbml_species="Oxygen"/>
+                elm = ET.SubElement(intracell, "map",{mymap[0]:mymap[1], "sbml_species":mymap[2]})
             elm.text = ""
             elm.tail = "\n" + indent12
 

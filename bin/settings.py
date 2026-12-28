@@ -12,7 +12,7 @@ from PyQt5.QtGui import QIntValidator
 try:
     import galaxy_ie_helpers as gh
 except:
-    print("----- cannot import from galaxy_ie_helpers ")
+    # print("----- cannot import from galaxy_ie_helpers ")
     pass
 try:
     import keyring

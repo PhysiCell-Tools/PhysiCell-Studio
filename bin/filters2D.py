@@ -64,6 +64,15 @@ class FilterUI2DWindow(QWidget):
         self.cell_nucleus_checkbox.clicked.connect(self.cell_nucleus_cb)
         glayout.addWidget(self.cell_nucleus_checkbox, idx_row,2,1,1) # w, row, column, rowspan, colspan
 
+        self.fibres_checkbox = QCheckBox_custom('fibres')
+        self.fibres_checkbox.setChecked(getattr(self.vis_tab, 'fibres', False))
+        self.fibres_checkbox.clicked.connect(self.fibres_cb)
+        glayout.addWidget(self.fibres_checkbox, idx_row,3,1,1) # w, row, column, rowspan, colspan
+
+        self.fibres_question_label = HoverQuestion("nucleus and fibres only supported for .svg")
+        self.fibres_question_label.show_icon()
+        glayout.addWidget(self.fibres_question_label, idx_row,4,1,1) # w, row, column, rowspan, colspan
+
         idx_row += 1
         self.cells_csv_button = QPushButton("Save snap.csv")
         self.cells_csv_button.setStyleSheet("background-color: lightgreen;")
@@ -191,7 +200,7 @@ This overlays edges representing cell-cell interactions on the Plot tab. Note th
         glayout.addWidget(self.voxel_grid_checkbox, idx_row,0,1,1) # w, row, column, rowspan, colspan
 
         #------
-        self.mech_grid_checkbox = QCheckBox_custom('mech')
+        self.mech_grid_checkbox = QCheckBox_custom('custom')
         self.mech_grid_checkbox.clicked.connect(self.mech_grid_cb)
         glayout.addWidget(self.mech_grid_checkbox, idx_row,1,1,1) # w, row, column, rowspan, colspan
 
@@ -282,6 +291,9 @@ This overlays edges representing cell-cell interactions on the Plot tab. Note th
 
     def cell_nucleus_cb(self):
         self.vis_tab.cell_nucleus_cb(self.cell_nucleus_checkbox.isChecked())
+
+    def fibres_cb(self):
+        self.vis_tab.fibres_cb(self.fibres_checkbox.isChecked())
 
     def cells_csv_cb(self):
         self.vis_tab.write_cells_csv_cb()

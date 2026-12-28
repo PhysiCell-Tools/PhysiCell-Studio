@@ -20,7 +20,7 @@ from vis_base import VisBase
 from matplotlib.colors import BoundaryNorm
 from matplotlib.ticker import MaxNLocator
 from matplotlib.collections import LineCollection
-from matplotlib.patches import Circle, Ellipse, Rectangle
+from matplotlib.patches import Circle, Ellipse, Rectangle, Polygon
 from matplotlib.collections import PatchCollection
 import matplotlib.colors as mplc
 import cmaps
@@ -180,12 +180,15 @@ class Vis(VisBase, QWidget):
         self.show_nucleus = False
         self.alpha = 0.7
 
+        self.show_fibres = self.fibres_checked_flag
+
         basic_length = 12.0
         self.figsize_width_substrate = 15.0  # allow extra for colormap(s)
         self.figsize_height_substrate = basic_length
 
         self.cax1 = None
         self.cax2 = None
+        self.cax_hist = None
         self.substrate_grad_angle_window = None
 
         self.figsize_width_2Dplot = basic_length
@@ -264,6 +267,7 @@ class Vis(VisBase, QWidget):
     # Dependent on 2D/3D
     def update_plots(self):
         self.ax0.cla()
+        self.frame_cells_df = None  # set by plot_cell_scalar for this frame
         if self.substrates_checked_flag:  # do first so cells are plotted on top
             self.plot_substrate(self.current_frame)
         
@@ -279,16 +283,10 @@ class Vis(VisBase, QWidget):
                 self.plot_cell_scalar(self.current_frame)
 
             if self.graph_display_type != 'NONE':
-                df_cells = self.get_current_cells_df()
+                # reuse the cells df already loaded by plot_cell_scalar (if any) instead of re-parsing the frame
+                df_cells = self.frame_cells_df if self.frame_cells_df is not None else self.get_current_cells_df()
                 if df_cells is not None:
-                    xvals = df_cells['position_x']
-                    yvals = df_cells['position_y']
-                    for c1,c2 in self.attachments:
-                        # attachments/neighbors come from the raw graph file and include
-                        # every cell, regardless of the cell-type filter; skip an edge
-                        # whose cell was filtered out of df_cells rather than KeyError.
-                        if c1 in xvals.index and c2 in xvals.index:
-                            self.ax0.plot([xvals[c1], xvals[c2]], [yvals[c1], yvals[c2]], 'k-', lw=0.5)
+                    self.plot_attachments(df_cells['position_x'], df_cells['position_y'])
 
         # show grid(s), but only if Cells or Substrates checked?
         if self.show_voxel_grid:
@@ -374,7 +372,24 @@ class Vis(VisBase, QWidget):
                     if len(atts.strip()) > 0:
                         for att in atts.split(","):
                             self.attachments.add(tuple(sorted([int(cell), int(att.strip())])))
-            
+
+    def plot_attachments(self, xvals, yvals):
+        # Draw all edges as a single LineCollection (one artist) rather than one ax.plot() per edge,
+        # which creates thousands of Line2D artists and makes rendering very slow.
+        if not self.attachments:
+            return
+        edges = np.array(list(self.attachments), dtype=np.int64)
+        # attachments/neighbors come from the raw graph file and include every cell, regardless of
+        # the cell-type filter; drop edges whose cells were filtered out of the cells df.
+        keep = np.isin(edges[:, 0], xvals.index.values) & np.isin(edges[:, 1], xvals.index.values)
+        edges = edges[keep]
+        if len(edges) == 0:
+            return
+        x1 = xvals.loc[edges[:, 0]].to_numpy(); y1 = yvals.loc[edges[:, 0]].to_numpy()
+        x2 = xvals.loc[edges[:, 1]].to_numpy(); y2 = yvals.loc[edges[:, 1]].to_numpy()
+        segments = np.stack([np.column_stack([x1, y1]), np.column_stack([x2, y2])], axis=1)
+        self.ax0.add_collection(LineCollection(segments, colors='k', linewidths=0.5))
+
     #------------------------------------------------------------
     # not currently used, but maybe useful
     def plot_vecs(self):
@@ -446,7 +461,8 @@ class Vis(VisBase, QWidget):
         ylist = deque()
         rlist = deque()
         rgba_list = deque()
-
+        polys = deque()
+        
         try:
             tree = ET.parse(full_fname)
         except:
@@ -496,57 +512,95 @@ class Vis(VisBase, QWidget):
         for child in cells_parent:
             if filter_out(child):
                 continue
-            for circle in child:  # two circles in each child: outer + nucleus
-                try:
-                    xval = float(circle.attrib['cx'])
-                except:
-                    continue
 
-                # map SVG coords into the domain that produced them
-                xval += self.output_xmin
+            # Fibres (PhysiMeSS) are drawn in the SVG as <line> elements, cells as <circle>s.
+            # Detect fibres by that, not by cell type name, since names vary (e.g., "fibre_horizontal").
+            is_fibre = any(elm.tag.endswith('line') for elm in child) \
+                or child.attrib.get('type') in ["ecm", "fiber", "fibre", "matrix", "rod"]
+            if self.show_fibres and is_fibre:
 
-                s = circle.attrib['fill']
-                if( s[0:4] == "rgba" ):
-                    # background = bgcolor[0] * 255.0; # coudl also be 255.0 for white
-                    rgba_float =list(map(float,s[5:-1].split(",")))
-                    r = rgba_float[0]
-                    g = rgba_float[1]
-                    b = rgba_float[2]                    
-                    alpha = rgba_float[3]
-                    alpha *= 2.0; # cell_alpha_toggle
-                    if( alpha > 1.0 ):
-                        alpha = 1.0
-                    rgba = [1,1,1,alpha]
-                    rgba[0:3] = [ np.round(r), np.round(g), np.round(b) ]
-                    rgba[0:3] = [x / 255. for x in rgba[0:3] ]  
-                elif (s[0:3] == "rgb"):  # if an rgb string, e.g. "rgb(175,175,80)" 
-                    rgba = [1,1,1,1.0]
-                    rgba[0:3] = list(map(int, s[4:-1].split(",")))  
-                    rgba[0:3] = [x / 255. for x in rgba[0:3] ]
-                else:     # otherwise, must be a color name
-                    rgb_tuple = mplc.to_rgb(mplc.cnames[s])  # a tuple
-                    rgba = [1,1,1,1.0]
-                    rgba[0:3] = [x for x in rgb_tuple]
+                    for line in child:
+                        if not line.tag.endswith('line'):
+                            continue
+                        x1 = float(line.attrib['x1'])
+                        x1 = x1/self.x_range * self.x_range + self.xmin
+                        x2 = float(line.attrib['x2'])
+                        x2 = x2/self.x_range * self.x_range + self.xmin
+                        y1 = float(line.attrib['y1'])
+                        y1 = y1/self.y_range * self.y_range + self.ymin
+                        y2 = float(line.attrib['y2'])
+                        y2 = y2/self.y_range * self.y_range + self.ymin
 
-                # test for bogus x,y locations
-                if (xval < self.output_xmin - x_pad) or (xval > self.output_xmax + x_pad):
-                    print("bogus xval=", xval)
-                    break
-                yval = float(circle.attrib['cy'])
-                yval += self.output_ymin
-                if (yval < self.output_ymin - y_pad) or (yval > self.output_ymax + y_pad):
-                    print("bogus yval=", yval)
-                    break
+                        p1 = np.array([x1, y1])
+                        p2 = np.array([x2, y2])
+                        d = p2 - p1
+                        radians = np.arctan2(d[1], d[0]) - np.pi/2
+                        w = float(line.attrib['stroke-width'])
+                        c = line.attrib['stroke']
+                        
+                        x0_ = x1 + (w*np.cos(radians)/2)
+                        y0_ = y1 + (w*np.sin(radians)/2)
+                        x1_ = x1 - (w*np.cos(radians)/2)
+                        y1_ = y1 - (w*np.sin(radians)/2)
+                        
+                        x2_ = x2 + (w*np.cos(radians)/2)
+                        y2_ = y2 + (w*np.sin(radians)/2)
+                        x3_ = x2 - (w*np.cos(radians)/2)
+                        y3_ = y2 - (w*np.sin(radians)/2)
+                        
+                        polys.append((np.array([(x0_, y0_), (x1_, y1_), (x3_, y3_), (x2_, y2_), ]), c))
+            else:
+                for circle in child:  # two circles in each child: outer + nucleus
+                    try:
+                        xval = float(circle.attrib['cx'])
+                    except:
+                        continue
 
-                rval = float(circle.attrib['r'])
-                xlist.append(xval)
-                ylist.append(yval)
-                rlist.append(rval)
-                rgba_list.append(rgba)
+                    # map SVG coords into the domain that produced them
+                    xval += self.output_xmin
 
-                # For .svg files with cells that *have* a nucleus, there will be a 2nd
-                if (not self.show_nucleus):
-                    break
+                    s = circle.attrib['fill']
+                    if( s[0:4] == "rgba" ):
+                        # background = bgcolor[0] * 255.0; # coudl also be 255.0 for white
+                        rgba_float =list(map(float,s[5:-1].split(",")))
+                        r = rgba_float[0]
+                        g = rgba_float[1]
+                        b = rgba_float[2]                    
+                        alpha = rgba_float[3]
+                        alpha *= 2.0; # cell_alpha_toggle
+                        if( alpha > 1.0 ):
+                            alpha = 1.0
+                        rgba = [1,1,1,alpha]
+                        rgba[0:3] = [ np.round(r), np.round(g), np.round(b) ]
+                        rgba[0:3] = [x / 255. for x in rgba[0:3] ]  
+                    elif (s[0:3] == "rgb"):  # if an rgb string, e.g. "rgb(175,175,80)" 
+                        rgba = [1,1,1,1.0]
+                        rgba[0:3] = list(map(int, s[4:-1].split(",")))  
+                        rgba[0:3] = [x / 255. for x in rgba[0:3] ]
+                    else:     # otherwise, must be a color name
+                        rgb_tuple = mplc.to_rgb(mplc.cnames[s])  # a tuple
+                        rgba = [1,1,1,1.0]
+                        rgba[0:3] = [x for x in rgb_tuple]
+
+                    # test for bogus x,y locations
+                    if (xval < self.output_xmin - x_pad) or (xval > self.output_xmax + x_pad):
+                        print("bogus xval=", xval)
+                        break
+                    yval = float(circle.attrib['cy'])
+                    yval += self.output_ymin
+                    if (yval < self.output_ymin - y_pad) or (yval > self.output_ymax + y_pad):
+                        print("bogus yval=", yval)
+                        break
+
+                    rval = float(circle.attrib['r'])
+                    xlist.append(xval)
+                    ylist.append(yval)
+                    rlist.append(rval)
+                    rgba_list.append(rgba)
+
+                    # For .svg files with cells that *have* a nucleus, there will be a 2nd
+                    if (not self.show_nucleus):
+                        break
 
             num_cells += 1
 
@@ -576,6 +630,8 @@ class Vis(VisBase, QWidget):
         else:  # transparent cells, but with (thicker) edges
             self.circles(xvals,yvals, s=rvals, color=(1,1,1,0),  edgecolor=rgbas, linewidth=self.cell_line_width2) 
 
+        if self.show_fibres:
+            self.polygons(polys=polys)
 
         if self.view_aspect_square:
             self.ax0.set_aspect('equal')
@@ -667,18 +723,11 @@ class Vis(VisBase, QWidget):
         else:
             cell_plot = self.circles(xvals,yvals, s=cell_radii, c=cell_scalar, cmap=cbar_name, vmin=vmin, vmax=vmax)
 
-        if self.graph_display_type != 'NONE':
-            for c1,c2 in self.attachments:
-                self.ax0.plot([xvals[c1], xvals[c2]], [yvals[c1], yvals[c2]], 'k-', lw=0.5)
-    
+        # (attachment edges are drawn once in update_plots)
+
         if self.cax2:
-            try:
-                self.cax2.remove()
-            except:
-                pass
-            self.cax2 = None
-            self.cbar2 = None   # its Axes is gone; do not draw into it again
-   
+            self.remove_cells_cbar_axes()
+
         self.ax0.set_title(self.title_str, fontsize=self.title_fontsize)
         self.ax0.set_xlim(self.plot_xmin, self.plot_xmax)
         self.ax0.set_ylim(self.plot_ymin, self.plot_ymax)
@@ -719,6 +768,7 @@ class Vis(VisBase, QWidget):
 
         mcds = pyMCDS(xml_file_root, self.output_dir, microenv=False, graph=False, verbose=False)
         df_cells = self.get_mcds_cells_df(mcds)
+        self.frame_cells_df = df_cells  # reused by update_plots for drawing attachment edges
         total_min = mcds.get_time()  # warning: can return float that's epsilon from integer value
 
         try:
@@ -840,18 +890,14 @@ class Vis(VisBase, QWidget):
             else:
                 cell_plot = self.circles(xvals,yvals, s=cell_radii, c=cell_scalar, cmap=cbar_name, vmin=vmin, vmax=vmax, alpha=self.cell_alpha)
 
-
+        if self.fibres_checked_flag:
+            self.polygons(polys=polys)
         num_axes =  len(self.figure.axes)
     
         if( self.discrete_variable ): # Generic way: if variable is discrete
-            # Then we don't need the cax2
+            # Then we don't need the cax2 (nor its histogram)
             if self.cax2 is not None:
-                try:
-                    self.cax2.remove()
-                except:
-                    pass
-                self.cax2 = None
-                self.cbar2 = None   # its Axes is gone; do not draw into it again
+                self.remove_cells_cbar_axes()
             # Coloring the cells as it used to be
             cell_plot.set_clim(vmin=-0.5,vmax=len(self.discrete_variable)-0.5) 
             
@@ -867,7 +913,14 @@ class Vis(VisBase, QWidget):
         else:   # Note: vis_tab_ecm.py seems to avoid any memory leak and with simpler code
             # If it's not there, we create it
             if self.cax2 is None:
-                self.cax2 = self.figure.add_subplot(self.gs[1,0])
+                self.set_cells_cbar_row_height(self.cells_hist_flag)
+                if self.cells_hist_flag:
+                    # split the colorbar row: histogram on top, colorbar right below it (no gap)
+                    sub_gs = self.gs[1,0].subgridspec(2, 1, height_ratios=[3,1], hspace=0)
+                    self.cax_hist = self.figure.add_subplot(sub_gs[0])
+                    self.cax2 = self.figure.add_subplot(sub_gs[1])
+                else:
+                    self.cax2 = self.figure.add_subplot(self.gs[1,0])
                 self.cbar2 = None   # a new Axes needs its own Colorbar
 
             if self.cbar2 is None:
@@ -880,7 +933,10 @@ class Vis(VisBase, QWidget):
 
             self.cbar2.ax.set_xlabel(cell_scalar_humanreadable_name, fontsize=self.cbar_label_fontsize)
             self.cbar2.ax.tick_params(labelsize=self.fontsize)
-   
+
+            if self.cax_hist is not None:
+                self.plot_cells_histogram(cell_scalar)
+
         self.ax0.set_title(self.title_str, fontsize=self.title_fontsize)
         self.ax0.set_xlim(self.plot_xmin, self.plot_xmax)
         self.ax0.set_ylim(self.plot_ymin, self.plot_ymax)
@@ -889,6 +945,32 @@ class Vis(VisBase, QWidget):
             self.ax0.set_aspect('equal')
         else:
             self.ax0.set_aspect('auto')
+
+    def plot_cells_histogram(self, cell_scalar, max_bins=50):
+        # Histogram of the cells' scalar on cax_hist, sharing the x range (and colors) of the colorbar below it.
+        ax = self.cax_hist
+        ax.cla()
+        xmin, xmax = self.cbar2.ax.get_xlim()   # = the colorbar's (vmin, vmax)
+        vals = np.asarray(cell_scalar, dtype=float)
+        vals = vals[np.isfinite(vals)]
+        ymax = 0
+        if vals.size > 0:
+            # Sturges' rule on [cmin, cmax], capped. Do not use bins='auto': its Freedman-Diaconis width comes from
+            # the IQR, which for skewed data (e.g. most values ~1e-10, a few at 1) gives billions of bins -> out of memory.
+            nbins = int(min(max_bins, np.ceil(np.log2(vals.size)) + 1))
+            edges = np.linspace(xmin, xmax, nbins + 1)
+            counts, edges = np.histogram(vals, bins=edges)   # values outside [cmin, cmax] are not counted
+            centers = 0.5 * (edges[:-1] + edges[1:])
+            colors = self.cbar2.cmap(self.cbar2.norm(centers))
+            ax.bar(centers, counts, width=np.diff(edges), color=colors, edgecolor='black', linewidth=0.3)
+            ymax = counts.max()
+        ax.set_xlim(xmin, xmax)
+        ax.set_ylim(0, max(ymax, 1) * 1.05)
+        ax.set_xticks([])
+        ax.set_yticks([ymax] if ymax > 0 else [])   # only label the peak count (a "0" label would overlap the colorbar)
+        ax.tick_params(axis='y', labelsize=self.fontsize)
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
 
     def _draw_gradient_angle_wheel(self):
         title = "gradient angle"

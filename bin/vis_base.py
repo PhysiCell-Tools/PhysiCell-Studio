@@ -21,7 +21,7 @@ from pathlib import Path
 from matplotlib.colors import BoundaryNorm, rgb2hex
 from matplotlib.ticker import MaxNLocator
 from matplotlib.collections import LineCollection
-from matplotlib.patches import Circle, Ellipse, Rectangle
+from matplotlib.patches import Circle, Ellipse, Rectangle, Polygon
 from matplotlib.collections import PatchCollection
 from mpl_toolkits.axes_grid1.axes_divider import make_axes_locatable
 from matplotlib import gridspec
@@ -315,6 +315,7 @@ class VisBase():
 
 
         self.vis_filter_init_flag = True
+        self.fibres_checked_flag = False
 
         self.studio_flag = studio_flag 
         self.rules_flag = rules_flag 
@@ -475,7 +476,12 @@ class VisBase():
             self.cell_colors.append(rgb)
         # print("with appended random colors= ",self.cell_colors)
 
-
+        self.fibre_colors = {
+            'blue': (0.,0.,1.),
+            'steelblue': (70/255.,130/255.,180/255.),
+            'lightskyblue': (135/255.,206/255.,250/255.),
+            'darkblue': (0.,0.,139/255.),
+        }
         self.animating_flag = False
 
         self.called_from_update = False
@@ -573,6 +579,7 @@ class VisBase():
 
         self.cax1 = None
         self.cax2 = None
+        self.cax_hist = None   # histogram on top of the cells' colorbar (cax2)
 
         self.cbar2 = None
         self.substrate_grad_angle_window = None
@@ -882,6 +889,14 @@ class VisBase():
         self.cells_cmax.setFixedWidth(cvalue_width)
         self.cells_cmax.setValidator(QtGui.QDoubleValidator())
         hbox.addWidget(self.cells_cmax)
+
+        # histogram of the cells' scalar, drawn on top of (and aligned with) its colorbar (2D only)
+        self.cells_hist_checkbox = QCheckBox_custom('plot histogram')
+        self.cells_hist_flag = False
+        self.cells_hist_checkbox.setChecked(self.cells_hist_flag)
+        self.cells_hist_checkbox.setEnabled(False)
+        self.cells_hist_checkbox.clicked.connect(self.cells_hist_toggle_cb)
+        hbox.addWidget(self.cells_hist_checkbox)
 
         hbox.addStretch(1)  # not sure about this, but keeps buttons shoved to left
 
@@ -1874,15 +1889,43 @@ class VisBase():
         self.cells_cmin.setStyleSheet("background-color: lightgray;")
         self.cells_cmax.setEnabled(False)
         self.cells_cmax.setStyleSheet("background-color: lightgray;")
+        self.cells_hist_checkbox.setEnabled(False)
         # self.fix_cmap_checkbox.setEnabled(bval)
 
-        if self.cax2:
-            try:   # otherwise, physiboss UI can crash
-                self.cax2.remove()
-            except:
-                pass
-            self.cax2 = None
-            self.cbar2 = None   # its Axes is gone; do not draw into it again
+        self.remove_cells_cbar_axes()   # otherwise, physiboss UI can crash
+
+    def set_cells_cbar_row_height(self, with_hist):
+        # The bottom gridspec row (2D only) holds the cells' colorbar; make it taller when a histogram sits on top of it.
+        gs = getattr(self, 'gs', None)
+        if gs is None:
+            return
+        ratios = [20, 4] if with_hist else [20, 1]
+        if list(gs.get_height_ratios()) == ratios:
+            return
+        gs.set_height_ratios(ratios)
+        for ax in (getattr(self, 'ax0', None), getattr(self, 'cax1', None)):   # persistent axes must pick up the new geometry
+            if ax is not None and ax.get_subplotspec() is not None:
+                ax.set_subplotspec(ax.get_subplotspec())
+
+    def remove_cells_cbar_axes(self):
+        # Remove the cells' scalar colorbar (cax2) and its histogram (cax_hist), if present.
+        # Newer matplotlib (seen with 3.11; not 3.9) runs Colorbar.remove() when cax2 is removed, and when cax2 lives in a
+        # sub-gridspec (histogram layout) that moves the mappable's Axes (ax0) into the colorbar row's cell,
+        # shrinking the main plot. Remember ax0's place and restore it afterwards.
+        ax0 = getattr(self, 'ax0', None)
+        ax0_spec = ax0.get_subplotspec() if ax0 is not None else None
+        for name in ('cax_hist', 'cax2'):
+            ax = getattr(self, name, None)
+            if ax is not None:
+                try:
+                    ax.remove()
+                except:
+                    pass
+                setattr(self, name, None)
+        if ax0_spec is not None and ax0.get_subplotspec() is not ax0_spec:
+            ax0.set_subplotspec(ax0_spec)
+        self.cbar2 = None   # its Axes is gone; do not draw into it again
+        self.set_cells_cbar_row_height(False)
 
     def cells_svg_mat_cb(self):
         # print("\n---------cells_svg_mat_cb(self)")
@@ -1935,6 +1978,7 @@ class VisBase():
             self.fix_cells_cmap_checkbox.setEnabled(True)
             self.cells_cmin.setEnabled(True)
             self.cells_cmax.setEnabled(True)
+            self.cells_hist_checkbox.setEnabled(not self.model3D_flag)
             if self.fix_cells_cmap_checkbox.isChecked():
                 self.cells_cmin.setStyleSheet("background-color: white;")
                 self.cells_cmax.setStyleSheet("background-color: white;")
@@ -2508,6 +2552,10 @@ class VisBase():
         self.show_nucleus = bval
         self.update_plots()
 
+    def fibres_cb(self,bval):
+        self.show_fibres = bval
+        self.update_plots()
+
     # def write_cells_csv_cb(self,bval):
     #     print("vis_base.py: write_cells_csv_cb")
 
@@ -2568,6 +2616,7 @@ class VisBase():
             # self.cells_cmin.setStyleSheet("background-color: white;")
             self.cells_cmax.setEnabled(not self.plot_cells_svg)  # if plotting svg, do not enable cells_cmax
             # self.cells_cmax.setStyleSheet("background-color: white;")
+            self.cells_hist_checkbox.setEnabled(not self.plot_cells_svg and not self.model3D_flag)
             
             if self.physiboss_widgets:
                 self.physiboss_cell_type_combobox.setEnabled(self.physiboss_vis_flag)
@@ -2594,6 +2643,7 @@ class VisBase():
             self.cells_cmin.setStyleSheet("background-color: lightgray;")
             self.cells_cmax.setEnabled(False)
             self.cells_cmax.setStyleSheet("background-color: lightgray;")
+            self.cells_hist_checkbox.setEnabled(False)
             if self.physiboss_widgets:
                 self.physiboss_cell_type_combobox.setEnabled(False)
                 self.physiboss_node_combobox.setEnabled(False)
@@ -2601,14 +2651,8 @@ class VisBase():
 
         if not self.cells_checked_flag:
             self.cell_scalar_combobox.setEnabled(False)
-            if self.cax2:
-                try:
-                    self.cax2.remove()
-                except:
-                    pass
-                self.cax2 = None
-                self.cbar2 = None   # its Axes is gone; do not draw into it again
-            
+            self.remove_cells_cbar_axes()
+
         # print("\n>>> calling update_plots() from "+ inspect.stack()[0][3])
         self.update_plots()
 
@@ -2709,6 +2753,11 @@ class VisBase():
             self.cells_cmin.setStyleSheet("background-color: lightgray;")
             self.cells_cmax.setStyleSheet("background-color: lightgray;")
 
+        self.update_plots()
+
+    def cells_hist_toggle_cb(self,bval):
+        self.cells_hist_flag = bval
+        self.remove_cells_cbar_axes()   # the colorbar row is rebuilt (with/without histogram) on the next plot
         self.update_plots()
 
 
@@ -3154,7 +3203,41 @@ class VisBase():
         #         print("--- ERROR in circles() doing plt.sci(collection)")
         return collection
 
+    
+    def polygons(self, polys=[], c='b', vmin=None, vmax=None, **kwargs):
+        # if np.isscalar(c):
+        #     kwargs.setdefault('color', c)
+        #     c = None
 
+        if 'fc' in kwargs:
+            kwargs.setdefault('facecolor', kwargs.pop('fc'))
+        if 'ec' in kwargs:
+            kwargs.setdefault('edgecolor', kwargs.pop('ec'))
+        if 'ls' in kwargs:
+            kwargs.setdefault('linestyle', kwargs.pop('ls'))
+        if 'lw' in kwargs:
+            kwargs.setdefault('linewidth', kwargs.pop('lw'))
+        # You can set `facecolor` with an array for each patch,
+        # while you can only set `facecolors` with a value for all.
+        
+        # unknown color names fall back to matplotlib's own named colors
+        patches = [Polygon(poly, closed=True, color=self.fibre_colors.get(clr, clr)) for poly, clr in polys]
+        collection = PatchCollection(patches, match_original=True, **kwargs)
+        # I think the next lines never got called somehow
+        # if c is not None:
+        #     c = np.broadcast_to(c, zipped.shape).ravel()
+        #     collection.set_array(c)
+        #     collection.set_clim(vmin, vmax)
+
+        # Draw on the main plot axes explicitly; plt.gca() may be a colorbar axes
+        # (e.g., after plot_substrate), which put the fibres under/behind the substrate.
+        collection.set_zorder(2)   # above substrate pcolormesh (zorder=1)
+        self.ax0.add_collection(collection)
+        self.ax0.autoscale_view()
+        plt.draw_if_interactive()
+        return collection
+
+    
     #  for Simularium, among other reasons later
     def get_simularium_info(self):
         print("--------- vis_base: get_simularium_info----------")
@@ -3400,37 +3483,45 @@ class VisBase():
         ax.axis('off')  # Turn off the axis
         fig.subplots_adjust(left=0, right=1, top=1, bottom=0)  # Remove borders
         ims = []
-        original_frame = self.current_svg_frame  # Save the original frame number
+        original_frame = self.current_frame  # Save the original frame number
 
-        # Determine the total number of frames
-        svg_pattern = self.output_dir + "/" + "snapshot*.svg"
-        svg_files = glob.glob(svg_pattern)
-        svg_files.sort()
-        max_frame = len(svg_files) - 1
+        # Determine the total number of frames. Without .svg snapshots (cells plotted from .mat,
+        # e.g. a run loaded from a database) count the output*.xml files instead, rf. play_plot_cb()
+        frame_pattern = "snapshot*.svg" if self.cells_svg_rb.isChecked() else "output*.xml"
+        max_frame = len(glob.glob(os.path.join(self.output_dir, frame_pattern))) - 1
+        if max_frame < 1:   # ffmpeg would "save" an empty, unplayable .mp4
+            plt.close(fig)
+            msgBox = QMessageBox()
+            msgBox.setIcon(QMessageBox.Warning)
+            msgBox.setText(f"No frames ({frame_pattern}) found in {self.output_dir}; movie not created.")
+            msgBox.setStandardButtons(QMessageBox.Ok)
+            msgBox.exec()
+            return
 
-        # Simulate play button click
+        # Show the play button as "Pause" (pressing it cancels the movie), but step the frames
+        # here instead of with the play timer: play_plot_cb() would advance the frame between
+        # the plot and its capture, so the movie would start at frame 1.
+        self.timer.stop()
         self.animating_flag = True
         self.play_button.setText("Pause")
-        self.timer.start(1)
 
         self.cancel_movie = False  # Add a flag to cancel the movie creation
 
-        for frame in range(max_frame):
+        for frame in range(max_frame + 1):
             if self.animating_flag is False:  self.cancel_movie = True # Check if the pause button was pressed
             if self.cancel_movie:  # Check if the cancel button was pressed
                 print("Movie creation canceled.")
                 break
             self.current_svg_frame = frame
+            self.current_frame = frame   # the frame update_plots() plots (and draws on the canvas)
             self.update_plots()
-            self.canvas.draw_idle()  # Force a redraw of the canvas
-            self.canvas.flush_events()  # Ensure the canvas is updated
             im = ax.imshow(self.canvas.buffer_rgba(), animated=True)
             ims.append([im])
+            self.canvas.flush_events()  # Show the frame and handle the Pause/Cancel buttons
 
         # Stop the animation
         self.animating_flag = False
         self.play_button.setText("Play")
-        self.timer.stop()
 
         if not self.cancel_movie:  # Only save the movie if it was not canceled
             # Get the movie name from the movie_name_edit field and ensure it has .mp4 extension
@@ -3449,6 +3540,8 @@ class VisBase():
             msgBox.exec()
 
         self.current_svg_frame = original_frame  # Restore the original frame number
+        self.current_frame = original_frame
+        self.update_plots()
 
         # pyplot's Gcf holds every figure until it is closed, and each `ims` entry is a full
         # copy of the canvas framebuffer, so drop them both here.

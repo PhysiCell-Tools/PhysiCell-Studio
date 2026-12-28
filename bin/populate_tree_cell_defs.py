@@ -1030,17 +1030,17 @@ def populate_tree_cell_defs(cell_def_tab, skip_validate, pkpd_flag=False):
                                     
                     # Update widget values
                     try:
-                        cell_def_tab.physiboss_clear_initial_values()
-                        cell_def_tab.physiboss_clear_parameters()
-                        cell_def_tab.physiboss_clear_mutants()
-                        cell_def_tab.physiboss_clear_node_inheritance()
-                        cell_def_tab.physiboss_clear_inputs()
-                        cell_def_tab.physiboss_clear_outputs()
-                    
-                        cell_def_tab.physiboss_update_list_signals()
-                        cell_def_tab.physiboss_update_list_behaviours()
-                        cell_def_tab.physiboss_update_list_nodes()
-                        cell_def_tab.physiboss_update_list_parameters()
+                        cell_def_tab.physiboss_boolean_frame.clear_initial_values()
+                        cell_def_tab.physiboss_boolean_frame.clear_parameters()
+                        cell_def_tab.physiboss_boolean_frame.clear_mutants()
+                        cell_def_tab.physiboss_boolean_frame.clear_node_inheritance()
+                        cell_def_tab.physiboss_boolean_frame.clear_inputs()
+                        cell_def_tab.physiboss_boolean_frame.clear_outputs()
+                        
+                        cell_def_tab.physiboss_boolean_frame.update_list_signals()
+                        cell_def_tab.physiboss_boolean_frame.update_list_behaviours()
+                        cell_def_tab.physiboss_boolean_frame.update_list_nodes()
+                        cell_def_tab.physiboss_boolean_frame.update_list_parameters()
                     except:
                         print("Warning: populate_tree_cell_defs.py: updating physiboss widget values (Galaxy-related)")
 
@@ -1193,8 +1193,27 @@ def populate_tree_cell_defs(cell_def_tab, skip_validate, pkpd_flag=False):
                     cell_def_tab.param_d[cell_def_name]["intracellular"]["intracellular_dt"] = uep_intracellular.find("intracellular_dt").text if uep_intracellular.find("intracellular_dt") is not None else None
 
                     cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"] = []
-                    for mymap in uep_intracellular.findall('map'):
-                        # save triplets 
+
+                    # Two <map> syntaxes are supported:
+                    #   legacy: <map PC_substrate="oxygen" sbml_species="Oxygen"/>  (also PC_phenotype, PC_custom_data)
+                    #   new:    <map type="io" physicell_name="intracellular oxygen" sbml_species="Oxygen"/>
+                    # A cell def uses one or the other; if any map uses the new syntax, treat all as new.
+                    all_maps = uep_intracellular.findall('map')
+                    new_syntax = any('physicell_name' in m.attrib for m in all_maps)
+                    cell_def_tab.param_d[cell_def_name]["intracellular"]["map_syntax"] = "new" if new_syntax else "legacy"
+
+                    for mymap in all_maps:
+                        if 'sbml_species' not in mymap.attrib:
+                            print(f"WARNING: <map> missing 'sbml_species' in {cell_def_name}; ignoring: {mymap.attrib}")
+                            continue
+                        if new_syntax:
+                            if 'physicell_name' in mymap.attrib:
+                                cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"].append([mymap.attrib.get('type', 'io'), mymap.attrib['physicell_name'], mymap.attrib['sbml_species'] ])
+                            else:
+                                print(f"WARNING: mixed legacy/new <map> syntax in {cell_def_name}; ignoring legacy map: {mymap.attrib}")
+                            continue
+
+                        # legacy syntax: save triplets
                         if 'PC_substrate' in mymap.attrib.keys():
                             cell_def_tab.param_d[cell_def_name]["intracellular"]["sbml_maps"].append(['PC_substrate',mymap.attrib['PC_substrate'], mymap.attrib['sbml_species'] ])
                         elif 'PC_phenotype' in mymap.attrib.keys():

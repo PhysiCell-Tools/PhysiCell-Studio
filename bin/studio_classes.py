@@ -3,9 +3,9 @@ import os
 
 from PyQt5 import QtCore
 from PyQt5.QtCore import Qt, QEvent, QTimer
-from PyQt5.QtWidgets import QFrame, QCheckBox, QWidget, QLineEdit, QComboBox, QLabel, QCompleter, QToolTip, QRadioButton, QVBoxLayout, QDialog
+from PyQt5.QtWidgets import QFrame, QCheckBox, QWidget, QLineEdit, QComboBox, QLabel, QCompleter, QToolTip, QRadioButton, QVBoxLayout, QDialog, QMessageBox
 from PyQt5.QtSvg import QSvgWidget
-from PyQt5.QtGui import QValidator, QDoubleValidator, QFocusEvent
+from PyQt5.QtGui import QValidator, QDoubleValidator, QIntValidator, QFocusEvent
 from PyQt5.QtCore import Qt, QSortFilterProxyModel, QEvent, QByteArray
 
 import matplotlib.pyplot as plt
@@ -35,6 +35,55 @@ class CellDefSubTab(QWidget):
 
     def get_current_celldef(self):
         return self.celldef_tab.current_cell_def
+
+class QMessageBoxDontShowAgain(QMessageBox):
+    """
+    A QMessageBox with a "Do not show again" checkbox.
+
+    Each message is identified by a `key`. If the user checks the box and then
+    clicks an accepting button (i.e., not Cancel), that key is suppressed for
+    the rest of the Studio session: exec() returns `suppressed_return` (default Ok)
+    immediately, without showing the dialog.
+
+    Usage:
+        msgBox = QMessageBoxDontShowAgain("attach_and_adhesion")
+        msgBox.setText(...)
+        msgBox.setStandardButtons(QMessageBox.Ok | QMessageBox.Cancel)
+        if msgBox.exec() == QMessageBox.Cancel: ...
+    """
+    _suppressed_keys = set()   # shared across all instances (session-scoped)
+
+    def __init__(self, key, parent=None, suppressed_return=QMessageBox.Ok, checkbox_text="Do not show again"):
+        super().__init__(parent)
+        self.key = key
+        self.suppressed_return = suppressed_return
+        # keep a Python reference; otherwise the checkbox can be garbage-collected (segfault on exec)
+        self.dont_show_cb = QCheckBox(checkbox_text, self)
+        self.setCheckBox(self.dont_show_cb)
+
+    @classmethod
+    def is_suppressed(cls, key):
+        return key in cls._suppressed_keys
+
+    @classmethod
+    def reset(cls, key=None):
+        # re-enable one message (key) or all of them (None)
+        if key is None:
+            cls._suppressed_keys.clear()
+        else:
+            cls._suppressed_keys.discard(key)
+
+    def exec(self):
+        if self.is_suppressed(self.key):
+            return self.suppressed_return
+        ret = super().exec()
+        # only remember the choice if the user didn't cancel
+        if self.checkBox().isChecked() and ret != QMessageBox.Cancel:
+            self._suppressed_keys.add(self.key)
+        return ret
+
+    exec_ = exec
+
 
 # organizers
 class QHLine(QFrame):
@@ -488,6 +537,26 @@ class DoubleValidatorOpenInterval(QDoubleValidator):
                 state = QDoubleValidator.Intermediate
 
         return state, value, pos
+
+class PositiveDoubleValidator(DoubleValidatorOpenInterval):
+    # only allows values > 0 (e.g., time steps); 0 and negatives are never Acceptable
+    def __init__(self, parent=None):
+        super().__init__(bottom=0.0, parent=parent)
+
+class PositiveIntValidator(QIntValidator):
+    # only allows integers >= 1 (e.g., # threads); 0 and negatives cannot be typed
+    def __init__(self, parent=None):
+        super().__init__(1, 2147483647, parent)
+
+    def validate(self, text, pos):
+        # QIntValidator treats "0" as Intermediate (could still become valid);
+        # for a positive integer, a zero value can never become valid, so reject it.
+        try:
+            if int(text) == 0:
+                return QValidator.Invalid, text, pos
+        except ValueError:
+            pass
+        return super().validate(text, pos)
 
 ##### Custom validators
 

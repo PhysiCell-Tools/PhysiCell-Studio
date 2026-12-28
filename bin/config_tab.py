@@ -15,7 +15,7 @@ from PyQt5 import QtCore, QtGui
 # from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QFrame,QApplication,QWidget,QTabWidget,QLineEdit,QHBoxLayout,QVBoxLayout,QRadioButton,QPushButton, QLabel,QComboBox,QScrollArea,QGridLayout, QFileDialog,QSpinBox,QDoubleSpinBox, QButtonGroup, QMessageBox
 
-from studio_classes import QLabelSeparator, QLineEdit_custom, QCheckBox_custom, QRadioButton_custom, HoverWarning, StudioTab
+from studio_classes import QLabelSeparator, QLineEdit_custom, QCheckBox_custom, QRadioButton_custom, HoverWarning, StudioTab, PositiveDoubleValidator, PositiveIntValidator
 from studio_functions import style_sheet_template
 
 class RandomSeedIntValidator(QtGui.QValidator):
@@ -241,7 +241,7 @@ class Config(StudioTab):
         self.config_tab_layout.addWidget(label, idx_row,0,1,1) # w, row, column, rowspan, colspan
 
         self.diffusion_dt = QLineEdit()
-        self.diffusion_dt.setValidator(QtGui.QDoubleValidator())
+        self.diffusion_dt.setValidator(PositiveDoubleValidator())
         self.diffusion_dt.textChanged.connect(self.diffusion_dt_changed_cb)
         self.config_tab_layout.addWidget(self.diffusion_dt, idx_row,1,1,1) # w, row, column, rowspan, colspan
 
@@ -255,7 +255,7 @@ class Config(StudioTab):
         self.config_tab_layout.addWidget(label, idx_row,0,1,1) # w, row, column, rowspan, colspan
 
         self.mechanics_dt = QLineEdit()
-        self.mechanics_dt.setValidator(QtGui.QDoubleValidator())
+        self.mechanics_dt.setValidator(PositiveDoubleValidator())
         self.config_tab_layout.addWidget(self.mechanics_dt, idx_row,1,1,1) # w, row, column, rowspan, colspan
 
         label = QLabel(self.default_time_units)
@@ -268,7 +268,7 @@ class Config(StudioTab):
         self.config_tab_layout.addWidget(label, idx_row,0,1,1) # w, row, column, rowspan, colspan
 
         self.phenotype_dt = QLineEdit()
-        self.phenotype_dt.setValidator(QtGui.QDoubleValidator())
+        self.phenotype_dt.setValidator(PositiveDoubleValidator())
         self.config_tab_layout.addWidget(self.phenotype_dt, idx_row,1,1,1) # w, row, column, rowspan, colspan
 
         label = QLabel(self.default_time_units)
@@ -288,12 +288,12 @@ class Config(StudioTab):
         self.config_tab_layout.addWidget(label, idx_row,0,1,1) # w, row, column, rowspan, colspan
 
         self.num_threads = QLineEdit()
-        self.num_threads.setValidator(QtGui.QIntValidator())
+        self.num_threads.setValidator(PositiveIntValidator())
         self.config_tab_layout.addWidget(self.num_threads, idx_row,1,1,1) # w, row, column, rowspan, colspan
 
         #----------
 
-        label = QLabel("output folder")
+        label = QLabel("Output folder")
         label.setAlignment(QtCore.Qt.AlignRight)
         idx_row += 1
         self.config_tab_layout.addWidget(label, idx_row,0,1,1) # w, row, column, rowspan, colspan
@@ -303,23 +303,34 @@ class Config(StudioTab):
             self.folder.setEnabled(False)
         self.config_tab_layout.addWidget(self.folder, idx_row,1,1,1) # w, row, column, rowspan, colspan
 
+        #----------
+        label = QLabel("Mechanics voxel size")
+        label.setAlignment(QtCore.Qt.AlignRight)
+        idx_row += 1
+        self.config_tab_layout.addWidget(label, idx_row,0,1,1) # w, row, column, rowspan, colspan
+
+        # same grid placement as the other fields (e.g., # threads, output folder)
+        self.mechanics_voxel_size = QLineEdit()
+        self.mechanics_voxel_size.setValidator(PositiveDoubleValidator())
+        # self.mechanics_voxel_size.textChanged.connect(self.mechanics_voxel_size_changed)
+        self.mechanics_voxel_size.setStyleSheet(style_sheet_template(QLineEdit))
+        self.config_tab_layout.addWidget(self.mechanics_voxel_size, idx_row,1,1,1) # w, row, column, rowspan, colspan
+
+        # units + warning icon, to the right of the field
+        hbox = QHBoxLayout()
+        hbox.setContentsMargins(0,0,0,0)
+        hbox.addWidget(QLabel("micron"))
+        self.mechanics_voxel_size_warning_label = HoverWarning("NOTE: only used by PhysiCell version >= 1.15.0.")
+        self.mechanics_voxel_size_warning_label.show_icon()   # HoverWarning starts empty; always show this note
+        hbox.addWidget(self.mechanics_voxel_size_warning_label)
+        hbox.addStretch()
+        self.config_tab_layout.addLayout(hbox, idx_row,2,1,3) # layout, row, column, rowspan, colspan
+
         #---------------------------------------------------------------------------
         # Use a vbox/hbox instead of the grid for better alignment :/
         vbox = QVBoxLayout()
         vbox.addLayout(self.config_tab_layout)
 
-        #----------
-        # label = QLabel("mechanics voxel size")
-        # label.setAlignment(QtCore.Qt.AlignRight)
-        # idx_row += 1
-        # self.config_tab_layout.addWidget(label, idx_row,0,1,1) # w, row, column, rowspan, colspan
-
-        # self.mechanics_voxel_size = QLineEdit()
-        # self.mechanics_voxel_size.setValidator(QtGui.QDoubleValidator())
-        # self.config_tab_layout.addWidget(self.mechanics_voxel_size, idx_row,1,1,1) # w, row, column, rowspan, colspan
-
-
-        #----------
         hbox = QHBoxLayout()
         label = QLabel("Random seed:")
         label.setAlignment(QtCore.Qt.AlignRight)
@@ -370,6 +381,7 @@ class Config(StudioTab):
 
         vbox.addLayout(hbox)
 
+
         #------------------
         hbox = QHBoxLayout()
 
@@ -390,7 +402,7 @@ class Config(StudioTab):
 
         self.svg_interval = QLineEdit()
         self.svg_interval.setFixedWidth(100)
-        self.svg_interval.setValidator(QtGui.QDoubleValidator())
+        self.svg_interval.setValidator(PositiveDoubleValidator())
         self.svg_interval.textChanged.connect(self.svg_interval_changed)
         self.svg_interval.setStyleSheet(style_sheet_template(QLineEdit))
         hbox.addWidget(self.svg_interval)
@@ -407,7 +419,7 @@ class Config(StudioTab):
 
         self.full_interval = QLineEdit()
         self.full_interval.setFixedWidth(100)
-        self.full_interval.setValidator(QtGui.QDoubleValidator())
+        self.full_interval.setValidator(PositiveDoubleValidator())
         self.full_interval.textChanged.connect(self.full_interval_changed)
         self.full_interval.setStyleSheet(style_sheet_template(QLineEdit))
         hbox.addWidget(self.full_interval)
@@ -604,6 +616,8 @@ class Config(StudioTab):
         if text == "":
             self.random_seed_integer.setPlaceholderText("system_clock") # warn the user that this will set the seed to system_clock
 
+    # def mechanics_voxel_size_changed(self, text):
+
     def add_day_cb(self):
         if not self.max_time.text():
             max_time = float(0.0)
@@ -720,17 +734,19 @@ class Config(StudioTab):
             print("\n\n---------virtual_wall_at_domain_edge is None !!!!!!!!!!!!1")
 
 
-        # if self.xml_root.find(".//mechanics_voxel_size") is not None:
-        #     # this intentionally will read in the user_parameter random_seed if it exists. this will facilitate the user using this new placement (importantly, the default custom.cpp will still use the user_parameter to override the value placed here)
-        #     text = self.xml_root.find(".//mechanics_voxel_size").text
-        #     print("\n------------------ config_tab: mechanics_voxel_size= ",text)
-        #     if float(text) <= 0:
-        #         print("               mechanics_voxel_size must be >=0. Setting =30 ")
-        #         self.mechanics_voxel_size.setText(self.default_mechanics_voxel_size)
-        #     else:
-        #         self.mechanics_voxel_size.setText(text)
-        # else:
-        #     self.mechanics_voxel_size.setText(self.default_mechanics_voxel_size)
+        if self.xml_root.find(".//mechanics_voxel_size") is not None:
+            text = self.xml_root.find(".//mechanics_voxel_size").text
+            if text is None:
+                # sys.exit("Error: mechanics_voxel_size is None")
+                print("-- Warning: mechanics_voxel_size was not set. Using default value.")
+                self.mechanics_voxel_size.setText(self.default_mechanics_voxel_size)
+            elif float(text) <= 0:
+                print("-- Warning: mechanics_voxel_size must be >0. Using default value.")
+                self.mechanics_voxel_size.setText(self.default_mechanics_voxel_size)
+            else:
+                self.mechanics_voxel_size.setText(text)
+        else:
+            self.mechanics_voxel_size.setText(self.default_mechanics_voxel_size)
 
 
         if self.xml_root.find(".//random_seed") is not None:
@@ -813,12 +829,7 @@ class Config(StudioTab):
         self.save_full.setChecked(bval)
         self.full_clicked(bval)
 
-        # if self.xml_root.find(".//mechanics_voxel_size") is not None:
-        #     self.mechanics_voxel_size.setText(self.xml_root.find(".//mechanics_voxel_size").text)
-        # else:
-        #     self.mechanics_voxel_size.setText(self.default_mechanics_voxel_size)
-
-        uep = self.xml_root.find(".//initial_conditions//cell_positions")
+        uep =self.xml_root.find(".//initial_conditions//cell_positions")
         if uep == None:  # not present
             return
         self.csv_folder.setText(self.xml_root.find(".//initial_conditions//cell_positions//folder").text)
@@ -830,9 +841,17 @@ class Config(StudioTab):
         self.cells_csv_clicked(bval)
 
 
+    # TODO: Implement actual validation logic here
+    #   Validate the XML before filling it with GUI values
+    def validate_xml(self):
+        return True
 
     # Read values from the GUI widgets and generate/write a new XML
     def fill_xml(self):
+
+        if not self.validate_xml():
+            return False
+
         indent1 = '\n'
         indent6 = '\n      '
         indent8 = '\n        '
@@ -930,17 +949,16 @@ class Config(StudioTab):
             self.xml_root.find(".//options//random_seed").text = self.random_seed_integer.text()
 
 
-        # if self.xml_root.find(".//options//mechanics_voxel_size") is not None:
-        #     self.xml_root.find(".//options//mechanics_voxel_size").text = self.mechanics_voxel_size.text()
-        # else:  # missing in original; insert it (happens at write)
-        #     uep = self.xml_root.find('.//options')
-        #     subelm = ET.SubElement(uep, "mechanics_voxel_size")
-        #     subelm.text = self.default_mechanics_voxel_size
+        if self.xml_root.find(".//options//mechanics_voxel_size") is not None:
+            self.xml_root.find(".//options//mechanics_voxel_size").text = self.mechanics_voxel_size.text()
+        else:  # missing in original; insert it (happens at write)
+            uep = self.xml_root.find('.//options')
+            subelm = ET.SubElement(uep, "mechanics_voxel_size")
+            subelm.text = self.default_mechanics_voxel_size
 
-        # if self.xml_root.find(".//") is None:
-        #     uep = self.xml_root.find('.//options')
-        #     subelm = ET.SubElement(uep, "mechanics_voxel_size")
-        #     self.xml_root.find(".//options//random_seed").text = self.random_seed_integer.text()
+        if self.xml_root.find(".//") is None:
+            uep = self.xml_root.find('.//options')
+            subelm = ET.SubElement(uep, "mechanics_voxel_size")
 
         # bval = "false"
         # if self.disable_auto_springs.isChecked():
